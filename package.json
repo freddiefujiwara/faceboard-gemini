@@ -19,10 +19,11 @@
     "capabilities.mjs",
     "bin",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "dev-jobs.mjs"
   ],
   "scripts": {
-    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=browser.mjs --test-coverage-include=capabilities.mjs test/*.test.mjs",
+    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=browser.mjs --test-coverage-include=capabilities.mjs --test-coverage-include=dev-jobs.mjs test/*.test.mjs",
     "test:integration": "bash integration/test.sh"
   },
   "dependencies": {

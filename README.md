@@ -106,3 +106,14 @@ Google Drive reads require a locally approved exact file name and an
 explicit request. Drive tools are disabled while Google Search is on.
 No data is read or sent by default. The Drive authorization flow and
 real device browser implementation are not yet provided.
+
+## Optional development fixture
+
+When the private fixed `faceboard-dev-job` helper reports fixture mode,
+and Google Search is disabled, the adapter offers submit, status and cancel
+tools. Only an exact current spoken task and registered alias may be
+submitted. The helper independently verifies its operator-approved task.
+Task text goes through stdin and no API/GitHub key is inherited.
+A job continues outside the voice session. The initial worker only performs
+a synthetic README change; it reports no real PR or shell access. A real
+development runner requires a separate reviewed authorization and isolation.
