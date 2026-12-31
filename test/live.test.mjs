@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
+import {setupMessage,socketURL,audioMessage,caption,audible,toolResponse,media,displayClient,runCall,runProvider} from '../live.mjs';
+const tick=()=>delay(1);
+const until=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await tick();}throw Error('Timeout');};
+const loud=Buffer.from([0,16,0,16]);
+class Socket extends EventTarget{
+  readyState=0;bufferedAmount=0;sent=[];closeCode=null;
+  open(){this.readyState=1;this.dispatchEvent(new Event('open'));}
+  send(data){this.sent.push(JSON.parse(data));}
+  message(data,binary=false){this.dispatchEvent(new MessageEvent('message',{data:binary?new Blob([JSON.stringify(data)]):JSON.stringify(data)}));}
+  close(code){this.readyState=3;this.closeCode=code;this.dispatchEvent(new Event('close'));}
+}
+function fixture(){
+  const socket=new Socket(),events=[],controller=new AbortController(),audio={
+    start(cb,error){this.input=cb;this.error=error;events.push('audio-start');},
+    play(pcm){events.push(['play',pcm]);},
+    flush(){events.push('flush');},
+    close(){events.push('audio-close');}
+  };
+  const client={status:async(...x)=>events.push(['status',...x]),patch:async x=>events.push(['patch',x]),tool:async(name,args)=>{events.push(['tool',name,args]);return {ok:true};}};
+  return {socket,events,controller,audio,client,start(extra={}){return runCall({key:'test_key',client,audio,connect:url=>{assert.equal(url,socketURL('test_key'));return socket;},signal:controller.signal,...extra});}};
+}
+test('official wire data, restricted display tools and compact captions',async()=>{
+  assert.match(socketURL('a_09-x'),/^wss:\/\/generativelanguage.googleapis.com\//);
+  for(const key of [null,'','a b','x'.repeat(257)])assert.throws(()=>socketURL(key));
+  const setup=setupMessage().setup;
+  assert.equal(setup.model,'models/gemini-live-1');
+  assert.deepEqual(setup.generationConfig.responseModalities,['AUDIO']);
+  assert.equal(setup.tools[0].functionDeclarations.length,7);
+  assert.ok(setup.tools[0].functionDeclarations.every(x=>x.parametersJsonSchema.type==='object'));
+  assert.deepEqual(setup.inputAudioTranscription,{languageCodes:['ja']});
+  const grounded=setupMessage({search:true}).setup.tools;
+  assert.deepEqual(grounded[0],{googleSearch:{}});
+  assert.equal(grounded[1].functionDeclarations.length,7);
+  assert.ok(grounded[1].functionDeclarations.some(x=>x.name==='open_url'));
+
+  assert.equal(caption('前。\n次です。'),'次です。');
+  assert.equal(caption('\u0000'),'');
+  assert.deepEqual(audioMessage(loud),{realtimeInput:{audio:{data:loud.toString('base64'),mimeType:'audio/pcm;rate=16000'}}});
+  assert.equal(audible(loud),true);assert.equal(audible(Buffer.alloc(4)),false);assert.equal(audible(Buffer.alloc(1)),false);
+  const response=await toolResponse([{id:'1',name:'show_kpi',args:{}},{id:'2',name:'shell',args:{}},{id:'3',name:'show_kpi',args:[]},{id:'4',name:'show_table',args:{}}],async name=>{if(name==='show_table')throw Error('private error');return {ok:true};});
+  assert.deepEqual(response.toolResponse.functionResponses.map(r=>r.response),[{result:{ok:true}},{error:'Display tool failed'},{error:'Display tool failed'},{error:'Display tool failed'}]);
+});
+test('click and setup lifecycle: no audio until setup, PCM, caption, avatar and tool replies',async()=>{
+  const f=fixture();const usage=[];const running=f.start({reportUsage:x=>usage.push(x)});
+  assert.deepEqual(f.events,[]);
+  f.socket.open();assert.deepEqual(f.socket.sent,[setupMessage()]);
+  f.socket.message({setupComplete:{}},true);await until(()=>f.audio.input);
+  assert.deepEqual(f.events[0],['status','speaking','通話中']);
+  f.audio.input(loud);assert.deepEqual(f.socket.sent[1],audioMessage(loud));
+  f.socket.message({serverContent:{outputTranscription:{text:'今日は'}}});
+  f.socket.message({serverContent:{outputTranscription:{text:'今日は晴れです。'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:loud.toString('base64')}}]},turnComplete:true}});
+  f.socket.message({toolCall:{functionCalls:[{id:'t1',name:'show_kpi',args:{title:'sample'}}]}});
+  await until(()=>f.socket.sent.length===3);
+  assert.ok(f.events.some(e=>Array.isArray(e)&&e[0]==='patch'&&e[1].caption==='今日は晴れです。'));
+  assert.ok(f.events.some(e=>Array.isArray(e)&&e[0]==='patch'&&e[1].avatar));
+  assert.ok(f.events.some(e=>Array.isArray(e)&&e[0]==='play'&&e[1].equals(loud)));
+  assert.deepEqual(f.socket.sent[2],{toolResponse:{functionResponses:[{id:'t1',name:'show_kpi',response:{result:{ok:true}}}]}});
+  f.socket.message({usageMetadata:{promptTokenCount:100,totalTokenCount:125,secret:'no',responseTokenCount:-1}});
+  await until(()=>usage.length===1);assert.deepEqual(usage,[{promptTokenCount:100,totalTokenCount:125}]);
+  f.socket.message({serverContent:{interrupted:true}});
+  await until(()=>f.events.includes('flush'));
+  f.controller.abort();await running;
+  assert.equal(f.socket.closeCode,1000);assert.ok(f.events.includes('audio-close'));
+  assert.deepEqual(f.events.at(-1),['patch',{avatar:null,caption:null}]);
+});
+test('setup failure, remote close, abort and finite idle timeout never reconnect automatically',async()=>{
+  const failed=fixture();const a=failed.start({setupMs:5});await assert.rejects(a,/failed/);assert.equal(failed.socket.closeCode,1000);assert.ok(!failed.events.includes('audio-start'));
+  const closed=fixture();const b=closed.start();closed.socket.open();closed.socket.close(1008);await assert.rejects(b,/failed/);
+  const idle=fixture();const c=idle.start({idleMs:4,maxMs:80});idle.socket.open();idle.socket.message({setupComplete:{}});await c;assert.equal(idle.socket.closeCode,1000);
+  const gone=fixture();const d=gone.start();gone.socket.open();gone.socket.message({setupComplete:{}});await until(()=>gone.audio.input);gone.socket.message({goAway:{}});await d;assert.equal(gone.socket.closeCode,1000);
+  const aborted=fixture();aborted.controller.abort();await aborted.start();assert.equal(aborted.socket.closeCode,1000);
+});
+test('media process uses explicit PCM formats and kills the mic/speaker',()=>{
+  const children=[];const spawnImpl=(cmd,args,opts)=>{const c=new EventEmitter();c.cmd=cmd;c.args=args;c.opts=opts;c.killed=false;c.kill=()=>{c.killed=true;};c.stdout=new EventEmitter();c.stdin=new EventEmitter();c.stdin.writableLength=0;c.stdin.write=data=>c.written=data;children.push(c);return c;};
+  const m=media({spawnImpl});const audio=[];let failures=0;
+  m.start(pcm=>audio.push(pcm),()=>failures++);
+  children[0].stdout.emit('data',Buffer.from([1]));children[0].stdout.emit('data',Buffer.from([2,3]));children[0].stdout.emit('data',Buffer.from([4]));
+  assert.deepEqual(audio,[Buffer.from([1,2]),Buffer.from([3,4])]);
+  assert.equal(children[0].cmd,'parec');assert.ok(children[0].args.includes('--rate=16000'));
+  m.play(loud,()=>failures++);assert.equal(children[1].cmd,'pacat');assert.ok(children[1].args.includes('--rate=24000'));
+  assert.deepEqual(children[1].written,loud);
+  children[1].stdin.writableLength=48000*5;assert.throws(()=>m.play(loud,()=>failures++),/buffer/);
+  m.flush();assert.equal(children[1].killed,true);
+  m.play(loud,()=>failures++);m.close();assert.equal(children[2].killed,true);assert.equal(children[0].killed,true);
+  assert.equal(failures,0);
+});
+test('display client retains non-voice controls and posts only to local API',async()=>{
+  const calls=[];const client=displayClient({port:1234,fetchImpl:async(url,opts)=>{
+    calls.push({url,...opts});const payload=url.endsWith('/overlay')?{buttons:[{id:'other',label:'other',enabled:true},{id:'mic',icon:'microphone'}]}:url.endsWith('/state')?{screen:{id:'s'}}:{ok:true};
+    return {ok:true,json:async()=>payload};}});
+  await client.mic('idle');await client.mic('calling',false);await client.mic('none');
+  assert.deepEqual(JSON.parse(calls[1].body),{buttons:[{id:'other',label:'other',enabled:true},{id:'microphone',label:'マイク',icon:'microphone',enabled:true}],caption:null,avatar:null});
+  assert.equal(JSON.parse(calls[3].body).buttons[1].label,'×');assert.equal(JSON.parse(calls[3].body).buttons[1].enabled,false);assert.equal('caption' in JSON.parse(calls[3].body),false);
+  assert.equal(JSON.parse(calls[5].body).buttons.length,1);
+  await client.status('idle','待機中');assert.deepEqual(JSON.parse(calls[7].body),{id:'s',face:{state:'idle'},caption:'待機中'});
+  await client.patch({caption:'test'});await client.wait(new AbortController().signal);assert.ok(calls.every(c=>c.url.startsWith('http://127.0.0.1:1234/')));
+  await assert.rejects(displayClient({fetchImpl:async()=>({ok:false})}).overlay(),/failed/);
+});
+test('persistent provider waits before opening a call and handles the close button',async()=>{
+  const ctrl=new AbortController();let pressing=false,callStarted=false,closed=false;const events=[];
+  const client={status:async(...x)=>events.push(x),mic:async(...x)=>events.push(x),patch:async()=>{},overlay:async()=>({buttons:[{id:'microphone'}]}),
+    wait:async signal=>{await delay(2,undefined,{signal});if(!pressing)return {};return {id:'microphone'};}};
+  const p=runProvider({key:'test',client,signal:ctrl.signal,retryMs:1,call:async({signal})=>{callStarted=true;pressing=false;await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));closed=true;}});
+  await until(()=>events.some(e=>e[0]==='idle'&&e.length===1));assert.equal(callStarted,false);
+  pressing=true;await until(()=>callStarted);pressing=true;await until(()=>closed);ctrl.abort();await p;
+  assert.ok(events.some(x=>x[0]==='calling'&&x[1]===false));assert.deepEqual(events.at(-1),['none']);
+});
+
+test('a malformed message, audio device error, send failure and overloaded socket close the call',async()=>{
+  const malformed=fixture();const a=malformed.start();malformed.socket.open();malformed.socket.dispatchEvent(new MessageEvent('message',{data:'not JSON'}));await assert.rejects(a,/failed/);
+  const overloaded=fixture();const b=overloaded.start();overloaded.socket.open();overloaded.socket.message({setupComplete:{}});await until(()=>overloaded.audio.input);overloaded.socket.bufferedAmount=256*1024+1;overloaded.audio.input(loud);await assert.rejects(b,/failed/);
+  const audioError=fixture();const c=audioError.start();audioError.socket.open();audioError.socket.message({setupComplete:{}});await until(()=>audioError.audio.error);audioError.audio.error();await assert.rejects(c,/failed/);
+  const sendFailure=fixture();const d=sendFailure.start();sendFailure.socket.send=()=>{throw Error('socket failed');};sendFailure.socket.open();await assert.rejects(d,/failed/);
+});
+test('provider displays a generic connection error, re-registers after missing control, and aborts',async()=>{
+  const ctrl=new AbortController();let waits=0,registered=0;const patches=[];
+  const client={status:async()=>{},mic:async state=>{if(state==='idle')registered++;},patch:async x=>patches.push(x),overlay:async()=>({buttons:[]}),wait:async()=>{waits++;return waits===1?{}:{id:'microphone'};}};
+  await runProvider({key:'test',client,signal:ctrl.signal,retryMs:1,call:async()=>{throw Error('secret');},sleep:async ms=>{if(ms===2000)ctrl.abort();}});
+  assert.ok(registered>1);assert.ok(patches.some(p=>p.caption==='Geminiに接続できませんでした。'));assert.ok(!JSON.stringify(patches).includes('secret'));
+});
+
+test('search and display tools coexist, browser needs an explicit user request, grounded result retains suggestions',async()=>{
+  const f=fixture(),opened=[],shown=[];
+  const searchDisplay={show:async(text,html)=>shown.push({text,html})};
+  const running=f.start({search:true,searchDisplay,openWaitMs:5,open:async url=>{opened.push(url);return {ok:true,opened:true};}});
+  f.socket.open();
+  assert.deepEqual(f.socket.sent[0].setup.tools[0],{googleSearch:{}});
+  f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+  f.socket.message({toolCall:{functionCalls:[{id:'no',name:'open_url',args:{url:'https://example.com'}}]}});
+  await until(()=>f.socket.sent.length===2);assert.equal(opened.length,0);
+  assert.match(f.socket.sent[1].toolResponse.functionResponses[0].response.error,/direct user request/);
+  f.socket.message({toolCall:{functionCalls:[{id:'yes',name:'open_url',args:{url:'https://www.youtube.com/'}}]}});
+  f.socket.message({serverContent:{inputTranscription:{text:'YouTubeを開いてください',finished:true}}});
+  await until(()=>f.socket.sent.length===3);assert.deepEqual(opened,['https://www.youtube.com/']);
+  f.socket.message({toolCall:{functionCalls:[{id:'second',name:'open_url',args:{url:'https://example.com/'}}]}});
+  await until(()=>f.socket.sent.length===4);assert.equal(opened.length,1,'one navigation per user request');
+  const html='<div><a href="https://www.google.com/search?q=weather">天気</a></div>';
+  f.socket.message({serverContent:{outputTranscription:{text:'東京は'}}});
+  f.socket.message({serverContent:{groundingMetadata:{searchEntryPoint:{renderedContent:html}}}});
+  f.socket.message({serverContent:{outputTranscription:{text:'晴れです。'},turnComplete:true}});
+  await until(()=>shown.length===1);assert.deepEqual(shown,[{text:'東京は晴れです。',html}]);
+  f.controller.abort();await running;
+});
+test('search setup failure affects only a subsequent explicit call',async()=>{
+  const ctrl=new AbortController(),calls=[],patches=[];
+  let waits=0;
+  const client={status:async()=>{},mic:async()=>{},patch:async x=>patches.push(x),overlay:async()=>({buttons:[{id:'microphone'}]}),wait:async signal=>{await delay(1,undefined,{signal});waits++;return {id:'microphone'};}};
+  await runProvider({key:'test',client,signal:ctrl.signal,search:true,retryMs:1,call:async({search})=>{
+    calls.push(search);if(calls.length===1)throw Object.assign(new Error('quota secret'),{setupFailed:true});ctrl.abort();
+  },sleep:async()=>{}});
+  assert.deepEqual(calls,[true,false]);
+  assert.ok(patches.some(x=>x.caption.includes('次回は音声のみ')));
+  assert.ok(!JSON.stringify(patches).includes('quota secret'));
+});
+
+test('a playback pause flushes input once and resumes without capturing speaker audio',async()=>{
+  let now=10000;
+  const f=fixture(),running=f.start({now:()=>now});
+  f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+  const end={realtimeInput:{audioStreamEnd:true}};
+  const output=Buffer.alloc(48000*3);
+  const play=async()=>{const count=f.events.filter(e=>Array.isArray(e)&&e[0]==='play').length;f.socket.message({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:output.toString('base64')}}]}}});await until(()=>f.events.filter(e=>Array.isArray(e)&&e[0]==='play').length===count+1);};
+  f.audio.input(loud);
+  await play();
+  now+=999;f.audio.input(loud);assert.equal(f.socket.sent.length,2,'short gap is not flushed');
+  now+=1;f.audio.input(loud);assert.deepEqual(f.socket.sent.at(-1),end);
+  now+=1000;f.audio.input(loud);assert.equal(f.socket.sent.length,3,'only one flush while paused');
+  now+=1500;f.audio.input(loud);assert.deepEqual(f.socket.sent.at(-1),audioMessage(loud));
+  await play();
+  now+=500;f.audio.input(loud);
+  now+=3000;f.audio.input(loud);
+  assert.deepEqual(f.socket.sent.slice(-2),[end,audioMessage(loud)],'resume flushes a long gap even if no intermediate input callback occurred');
+  f.controller.abort();await running;
+});
+test('playback before any microphone audio has no stream to flush',async()=>{
+  let now=2000;
+  const f=fixture(),running=f.start({now:()=>now});
+  f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+  f.socket.message({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:Buffer.alloc(48000*3).toString('base64')}}]}}});
+  await until(()=>f.events.some(e=>Array.isArray(e)&&e[0]==='play'));
+  now+=1000;f.audio.input(loud);assert.equal(f.socket.sent.length,1);
+  now+=3000;f.audio.input(loud);assert.deepEqual(f.socket.sent.at(-1),audioMessage(loud));
+  f.controller.abort();await running;
+});
