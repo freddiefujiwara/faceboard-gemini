@@ -235,7 +235,7 @@ test('approved job gateway uses same finalized turn, rejects partial/negative/ot
  next();f.socket.message(inputText('x'.repeat(1001)+'承認済みの開発を始めてください'));
  assert.ok((await call(approvedCall('overflow')))[0].response.error);
  assert.equal(diagnostics.at(-1),'not_explicit');
- next();f.socket.message(inputText('承認済みの開発を始めてください'));
+ next();f.socket.message(inputText('開発開始。'));
  assert.ok((await call(approvedCall('args',{task:'SECRET'})))[0].response.error);
  assert.equal(diagnostics.at(-1),'not_explicit');
  assert.equal(calls.length,0);

@@ -195,3 +195,11 @@ console.log(JSON.stringify({ok:true,jobId:${JSON.stringify(id)},status:'queued',
   await rm(v2);assert.deepEqual(await invoke(),{ready:true,approved:false});
  }finally{await rm(home,{recursive:true,force:true});}
 });
+
+test('short complete approved-job start commands have no substring authority',async()=>{
+ const {approvedDevIntent}=await import('../dev-jobs.mjs');
+ for(const phrase of ['開発開始','開発を開始',' 開発 開始。','開発を開始！'])
+  assert.equal(approvedDevIntent({},phrase),'accepted');
+ for(const phrase of ['開発開始はまだ','開発開始しないで','開発開始の予定','「開発開始」','他の開発開始','開発開始？'])
+  assert.notEqual(approvedDevIntent({},phrase),'accepted');
+});

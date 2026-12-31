@@ -125,7 +125,7 @@ changes only the approved public README. It does not run repository code.
 
 With Google Search off, a new local helper can start the single
 operator-approved job without speaking a repository or task name. Say
-`承認済みの開発を始めてください` (start the approved development).
+`開発開始` (start the approved development).
 The adapter must receive the final current user transcript. Questions,
 negation, incomplete speech, and repeated tool calls do not start a job.
 Only one accepted start can be attempted per voice session; a new
