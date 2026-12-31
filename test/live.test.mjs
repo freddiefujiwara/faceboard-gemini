@@ -203,3 +203,101 @@ test('capability invocation needs finalized current user text, exact name and on
   call('f','read_drive_file',{name:'Report'});await until(()=>f.socket.sent.length===7);assert.deepEqual(calls.at(-1),['read_drive_file',{name:'Report'}]);
   f.controller.abort();await running;
 });
+
+const approvedCaps={devJobs:true,devMode:'local-readme',submitApproved:true};
+const approvedCall=(id,args={})=>({id,name:'submit_approved_dev_job',args});
+const inputText=(text,finished=true)=>({serverContent:{inputTranscription:{text,finished}}});
+test('approved job gateway uses same finalized turn, rejects partial/negative/other speech and accepts one call only',async()=>{
+ const f=fixture(),diagnostics=[],calls=[];
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:15,reportApprovedGate:c=>diagnostics.push(c),
+  local:{run:async(name,args)=>{calls.push({name,args});return {ok:true,status:'queued'};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ const declared=f.socket.sent[0].setup.tools[0].functionDeclarations.map(d=>d.name);
+ assert.ok(declared.includes('submit_approved_dev_job'));assert.ok(!declared.includes('submit_dev_job'));
+ const call=async(...items)=>{const n=f.socket.sent.length;f.socket.message({toolCall:{functionCalls:items}});await until(()=>f.socket.sent.length===n+1);return f.socket.sent.at(-1).toolResponse.functionResponses;};
+ const next=()=>f.socket.message({serverContent:{turnComplete:true}});
+ // Assistant output is never permission, and partial input is insufficient.
+ f.socket.message({serverContent:{outputTranscription:{text:'承認済みの開発を始めてください'}}});
+ assert.ok((await call(approvedCall('assistant')))[0].response.error);
+ assert.equal(diagnostics.at(-1),'unfinished_transcript');
+ next();f.socket.message(inputText('承認済みの開発を始めてください',false));
+ assert.ok((await call(approvedCall('partial')))[0].response.error);
+ assert.equal(diagnostics.at(-1),'unfinished_transcript');
+ next();f.socket.message(inputText('承認済みの開発を開始しないでください'));
+ assert.ok((await call(approvedCall('negative')))[0].response.error);
+ assert.equal(diagnostics.at(-1),'negative_intent');
+ next();f.socket.message(inputText('「承認済みの開発を始めてください」と言いました'));
+ assert.ok((await call(approvedCall('quote')))[0].response.error);
+ assert.equal(diagnostics.at(-1),'not_explicit');
+ next();f.socket.message(inputText('承認済みの開発を始めてください'));
+ next();assert.ok((await call(approvedCall('past')))[0].response.error);
+ assert.equal(diagnostics.at(-1),'unfinished_transcript');
+ next();f.socket.message(inputText('x'.repeat(1001)+'承認済みの開発を始めてください'));
+ assert.ok((await call(approvedCall('overflow')))[0].response.error);
+ assert.equal(diagnostics.at(-1),'not_explicit');
+ next();f.socket.message(inputText('開発開始。'));
+ assert.ok((await call(approvedCall('args',{task:'SECRET'})))[0].response.error);
+ assert.equal(diagnostics.at(-1),'not_explicit');
+ assert.equal(calls.length,0);
+ const accepted=await call(approvedCall('valid'),approvedCall('duplicate'));
+ assert.deepEqual(accepted[0].response,{result:{ok:true,status:'queued'}});
+ assert.ok(accepted[1].response.error);
+ assert.deepEqual(diagnostics.slice(-2),['accepted','already_used']);
+ next();f.socket.message(inputText('承認した開発を開始してください'));
+ assert.ok((await call(approvedCall('again')))[0].response.error);
+ assert.equal(diagnostics.at(-1),'already_used');
+ assert.deepEqual(calls,[{name:'submit_approved_dev_job',args:{}}]);
+ assert.ok(!JSON.stringify(diagnostics).includes('SECRET'));
+ f.controller.abort();await running;
+});
+
+test('late final transcription after legacy 1.2s wait is accepted only on same current turn',async()=>{
+ const f=fixture(),diagnostics=[],calls=[];
+ const running=f.start({capabilities:approvedCaps,reportApprovedGate:c=>diagnostics.push(c),
+  local:{run:async(name,args)=>{calls.push({name,args});return {ok:true,status:'queued'};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message(inputText('承認済みの開発を',false));
+ f.socket.message({toolCall:{functionCalls:[approvedCall('late')]}});
+ await delay(1300);
+ assert.deepEqual(calls,[]);assert.equal(f.socket.sent.length,1);
+ f.socket.message(inputText('承認済みの開発を始めてください'));
+ await until(()=>f.socket.sent.length===2);
+ assert.equal(calls.length,1);assert.deepEqual(diagnostics,['accepted']);
+ f.controller.abort();await running;
+});
+
+test('a pending approved call cannot borrow the next turn or retry a failed helper in same session',async()=>{
+ const f=fixture(),diagnostics=[],calls=[];
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:60,reportApprovedGate:c=>diagnostics.push(c),
+  local:{run:async()=>{calls.push(true);throw Error('SECRET');}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message(inputText('承認済みの開発を',false));
+ f.socket.message({toolCall:{functionCalls:[approvedCall('old')]}});
+ f.socket.message({serverContent:{turnComplete:true}});
+ f.socket.message(inputText('承認済みの開発をお願いします'));
+ await until(()=>f.socket.sent.length===2);assert.equal(calls.length,0);
+ assert.deepEqual(diagnostics,['unfinished_transcript']);
+ f.socket.message({toolCall:{functionCalls:[approvedCall('new')]}});
+ await until(()=>f.socket.sent.length===3);assert.equal(calls.length,1);
+ assert.equal(diagnostics.at(-1),'helper_rejected');
+ f.socket.message({serverContent:{turnComplete:true}});
+ f.socket.message(inputText('承認済みの開発を始めてください'));
+ f.socket.message({toolCall:{functionCalls:[approvedCall('retry')]}});
+ await until(()=>f.socket.sent.length===4);
+ assert.equal(calls.length,1);assert.deepEqual(diagnostics,['unfinished_transcript','helper_rejected','already_used']);
+ assert.ok(!JSON.stringify(f.socket.sent).includes('SECRET'));
+ f.controller.abort();await running;
+});
+
+test('search-enabled call never exposes or invokes approved development tool',async()=>{
+ const f=fixture(),diagnostics=[],calls=[];
+ const running=f.start({search:true,capabilities:approvedCaps,reportApprovedGate:c=>diagnostics.push(c),
+  local:{run:async()=>{calls.push(true);return {ok:true};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ assert.ok(!f.socket.sent[0].setup.tools[1].functionDeclarations.some(d=>d.name==='submit_approved_dev_job'));
+ f.socket.message(inputText('承認済みの開発を始めてください'));
+ f.socket.message({toolCall:{functionCalls:[approvedCall('hidden')]}});
+ await until(()=>f.socket.sent.length===2);
+ assert.deepEqual(calls,[]);assert.deepEqual(diagnostics,[]);
+ f.controller.abort();await running;
+});
