@@ -63,7 +63,7 @@ export function devJobClient({run=execute,ready=available,select=selectedMode}={
    if(!idValid(r.jobId)||!statuses.includes(r.status))throw Error('Invalid job response');
    // Only structured result. Never forward raw logs, command output or errors.
    const result={ok:true,jobId:r.jobId,status:r.status};
-   result.summary=mode==='local-readme'?(r.status==='awaiting_review'?'README change verified; operator review required. No GitHub request.':'Local README job: '+r.status):r.status==='succeeded'?'Approved fixture work completed and verified; no GitHub request.':'Fixture job: '+r.status;
+   result.summary=mode==='local-readme'?(r.status==='awaiting_review'?'README change verified; operator review required. No GitHub write.':'Local README job: '+r.status):r.status==='succeeded'?'Approved fixture work completed and verified; no GitHub request.':'Fixture job: '+r.status;
    if(r.prUrl!==null)throw Error('Development helper must not report a real PR');
    result.prUrl=null;
    return result;

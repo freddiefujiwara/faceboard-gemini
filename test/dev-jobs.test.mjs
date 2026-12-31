@@ -66,7 +66,7 @@ test('local README discovery enables only registered task and review status, no 
  assert.match(declarationsFor(caps,false)[0].description,/README-only/);
  assert.deepEqual(declarationsFor(caps,true),[]);
  const response=await toolResponse([{id:'local',name:'submit_dev_job',args}],async()=>{throw Error('display');},{capabilities:caps,local,permitLocal:()=>true});
- assert.deepEqual(response.toolResponse.functionResponses[0].response.result,{ok:true,jobId:id,status:'awaiting_review',summary:'README change verified; operator review required. No GitHub request.',prUrl:null});
+ assert.deepEqual(response.toolResponse.functionResponses[0].response.result,{ok:true,jobId:id,status:'awaiting_review',summary:'README change verified; operator review required. No GitHub write.',prUrl:null});
  assert.equal(calls[1][1],'local-readme');
  await assert.rejects(local.run('job_status',{jobId:id},{devJobs:true}));
  const mismatched=devJobClient({select:()=> 'local-readme',ready:()=>true,run:async()=>({ok:true,devJobs:true,mode:'fixture'})});
