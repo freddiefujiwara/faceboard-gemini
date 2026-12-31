@@ -117,3 +117,20 @@ Task text goes through stdin and no API/GitHub key is inherited.
 A job continues outside the voice session. The initial worker only performs
 a synthetic README change; it reports no real PR or shell access. A real
 development runner requires a separate reviewed authorization and isolation.
+
+## Optional local README development
+
+Faceboard Setup can install a separate local README worker. It does not
+need the ze server. The operator must approve the exact repository, main
+commit, task, model access and API cost before a job can start. The worker
+changes only the approved public README. It does not run repository code.
+
+With Google Search off, say the registered alias and exact approved task.
+The adapter can submit a job and check or cancel its exact job ID.
+An `awaiting_review` status means the worker prepared a verified local
+change. It is not a GitHub PR. The operator reviews the actual diff and
+approves its digest separately. Only the trusted operator can publish.
+After the PR is verified, the adapter can report its URL and published
+status. The model never receives the GitHub token or a shell tool.
+
+See the [Faceboard Setup local development guide](https://github.com/freddiefujiwara/faceboard-setup/tree/main/common/dev-local).
