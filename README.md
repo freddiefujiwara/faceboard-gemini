@@ -11,7 +11,7 @@ The microphone and speaker must work. Install `pulseaudio-utils` if needed.
 Start Faceboard 1.0.14 or later. Install this package in a separate user-level npm directory.
 
 ```sh
-npm install --prefix ~/.local/share/faceboard-voice --ignore-scripts faceboard-gemini@0.1.3
+npm install --prefix ~/.local/share/faceboard-voice --ignore-scripts faceboard-gemini@0.1.4
 faceboard-setup voice --apply
 ```
 
@@ -93,3 +93,16 @@ The program, private key location, service name and Faceboard HTTP API
 are unchanged. Keep the older installed adapter until the npm release
 is tested. Install only when the voice call has ended. Muse settings
 and other providers are unchanged.
+
+## Optional registered capabilities
+
+The provider can discover the separate Faceboard Setup local capability
+helper. Only installed and supported tools are enabled. The browser
+controller must support the version 1 contract; older devices simply
+have no read or registered login tool. A current finalized input voice
+transcript must explicitly ask for the action. Registered HTTPS login
+links stay local; the provider receives only success or failure.
+Google Drive reads require a locally approved exact file name and an
+explicit request. Drive tools are disabled while Google Search is on.
+No data is read or sent by default. The Drive authorization flow and
+real device browser implementation are not yet provided.

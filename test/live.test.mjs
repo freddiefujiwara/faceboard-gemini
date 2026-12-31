@@ -186,3 +186,20 @@ test('playback before any microphone audio has no stream to flush',async()=>{
   now+=3000;f.audio.input(loud);assert.deepEqual(f.socket.sent.at(-1),audioMessage(loud));
   f.controller.abort();await running;
 });
+test('capability invocation needs finalized current user text, exact name and one operation per turn',async()=>{
+  const f=fixture(),calls=[],local={run:async(name,args)=>{calls.push([name,args]);return {ok:true,opened:true};}};
+  const running=f.start({capabilities:{openRegistered:true,readPublic:true,readDrive:true},local,localWaitMs:5});
+  f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+  const call=(id,name,args)=>f.socket.message({toolCall:{functionCalls:[{id,name,args}]}});
+  call('a','open_registered_tool',{name:'Calendar'});await until(()=>f.socket.sent.length===2);assert.equal(calls.length,0);
+  f.socket.message({serverContent:{inputTranscription:{text:'Calendarを開いて',finished:false}}});
+  call('b','open_registered_tool',{name:'Calendar'});await until(()=>f.socket.sent.length===3);assert.equal(calls.length,0);
+  f.socket.message({serverContent:{inputTranscription:{text:'Calendarを開いて',finished:true}}});
+  call('c','open_registered_tool',{name:'Calendar'});await until(()=>f.socket.sent.length===4);assert.deepEqual(calls,[['open_registered_tool',{name:'Calendar'}]]);
+  call('d','open_registered_tool',{name:'Calendar'});await until(()=>f.socket.sent.length===5);assert.equal(calls.length,1);
+  f.socket.message({serverContent:{turnComplete:true}});
+  call('e','open_registered_tool',{name:'Calendar'});await until(()=>f.socket.sent.length===6);assert.equal(calls.length,1);
+  f.socket.message({serverContent:{inputTranscription:{text:'Google DriveのReportを読んで',finished:true}}});
+  call('f','read_drive_file',{name:'Report'});await until(()=>f.socket.sent.length===7);assert.deepEqual(calls.at(-1),['read_drive_file',{name:'Report'}]);
+  f.controller.abort();await running;
+});
