@@ -15,6 +15,23 @@ const names=new Set(declarations.map(t=>t.name));
 const approvedTool='submit_approved_dev_job';
 const gateCodes=new Set(['accepted','unfinished_transcript','negative_intent','not_explicit','already_used','helper_rejected']);
 const gateReport=(report,code)=>{if(gateCodes.has(code))try{report(code);}catch{/* Diagnostic only. */}};
+const wireCodes=new Set(['input_missing_finished','input_offsets_valid','input_offsets_missing_or_invalid','input_finished_true','input_finished_false','interim','activity_start','activity_end','tool_cancel','tool_call','interrupted','turn_end','session_end','timeout']);
+// Duration strings on the documented BidiGenerateContent audio-offset
+// fields, compared exactly as nanoseconds (never floating point or logged).
+function audioOffset(value){
+ if(typeof value!=='string')return null;
+ const match=/^(0|[1-9]\d{0,8})(?:\.(\d{1,9}))?s$/.exec(value);
+ return match?BigInt(match[1])*1000000000n+BigInt((match[2]??'').padEnd(9,'0')):null;
+}
+// An inputTranscription without finished is not proof on its own. For the
+// modern wire contract accept only one segment whose exact offsets cover
+// the sole observed activity interval. No guessing at gaps or revisions.
+function modernTranscript(turn,epoch){
+ if(!epoch||turn.epoch!==epoch||turn.modernBad||turn.interrupted||turn.ended||
+    epoch.end===null||!epoch.segment)return null;
+ const {start,end,segment}=epoch;
+ return start!==null&&end>start&&segment.start===start&&segment.end===end?segment.text:null;
+}
 export const setupMessage=({search=false,capabilities={}}={})=>({setup:{
   model:'models/'+model,
   generationConfig:{responseModalities:['AUDIO']},
@@ -31,12 +48,13 @@ export const audioMessage=pcm=>({realtimeInput:{audio:{data:pcm.toString('base64
 export function caption(text){
   return (text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu,'').trim().match(/[^。！？!?\n]+[。！？!?]*|[。！？!?]+/gu)?.at(-1)||'').slice(-48);
 }
-export async function toolResponse(calls,invoke=runTool,{open=openURL,permitOpen=()=>false,signal,capabilities={},search=false,local=capabilityClient(),permitLocal=()=>false,reportApprovedGate=()=>{}}={}){
+export async function toolResponse(calls,invoke=runTool,{open=openURL,permitOpen=()=>false,signal,capabilities={},search=false,local=capabilityClient(),permitLocal=()=>false,reportApprovedGate=()=>{},approvedSignal=()=>signal,approvedCancelled=()=>false}={}){
   const localNames=new Set(declarationsFor(capabilities,search).map(d=>d.name));
   const functionResponses=[];
   for(const call of calls){
     const {id,name}=call;
     let response,approvedInvocation=false;
+    if(name===approvedTool&&approvedCancelled(id))continue;
     try{
       if((!names.has(name)&&!localNames.has(name))||typeof id!=='string'||!call.args||typeof call.args!=='object'||Array.isArray(call.args)){
         if(name===approvedTool&&localNames.has(name))gateReport(reportApprovedGate,'not_explicit');
@@ -46,13 +64,15 @@ export async function toolResponse(calls,invoke=runTool,{open=openURL,permitOpen
         if(Object.keys(call.args).length!==1||!await permitOpen())throw Error('Browser needs a direct user request');
         response={result:await open(webURL(call.args.url),{signal})};
       }else if(localNames.has(name)){
-        if(!await permitLocal(name,call.args))throw Error('Capability needs an explicit user request');
+        if(!await permitLocal(name,call.args,id))throw Error('Capability needs an explicit user request');
         approvedInvocation=name===approvedTool;
-        response={result:await local.run(name,call.args,capabilities,{search,signal})};
+        const requestSignal=approvedInvocation?approvedSignal(id):signal;
+        if(requestSignal?.aborted)throw Error('Capability cancelled');
+        response={result:await local.run(name,call.args,capabilities,{search,signal:requestSignal})};
         if(approvedInvocation){if(response.result?.ok!==true)throw Error('Approved job rejected');gateReport(reportApprovedGate,'accepted');}
       }else response={result:await invoke(name,call.args)};
     }catch{if(approvedInvocation)gateReport(reportApprovedGate,'helper_rejected');response={error:name==='open_url'?'Browser opening failed or requires a direct user request':localNames.has(name)?'Local capability unavailable or requires explicit user request':'Display tool failed'};}
-    functionResponses.push({id,name,response});
+    if(name!==approvedTool||!approvedCancelled(id))functionResponses.push({id,name,response});
   }
   return {toolResponse:{functionResponses}};
 }
@@ -127,20 +147,28 @@ export function displayClient({port=2525,fetchImpl=fetch}={}){
 // One socket, bounded call duration, explicit close. No live connection or
 // capture device exists while waiting for the microphone button.
 export async function runCall({key,client,audio=media(),connect=url=>new WebSocket(url),
-  signal,setupMs=15000,idleMs=45000,maxMs=10*60*1000,now=Date.now,reportUsage=()=>{},search=false,searchDisplay,open=openURL,openWaitMs=300,capabilities={},local=capabilityClient(),localWaitMs=1200,approvedWaitMs=3000,reportApprovedGate=()=>{}}){
+  signal,setupMs=15000,idleMs=45000,maxMs=10*60*1000,now=Date.now,reportUsage=()=>{},search=false,searchDisplay,open=openURL,openWaitMs=300,capabilities={},local=capabilityClient(),localWaitMs=1200,approvedWaitMs=3000,reportApprovedGate=()=>{},reportApprovedWire=()=>{}}){
   const socket=connect(socketURL(key));
-  let ready=false,closed=false,activity=now(),transcript='',reset=true,playingUntil=0,avatarTimer;
+  let ready=false,closed=false,ending=false,activity=now(),transcript='',reset=true,playingUntil=0,avatarTimer;
   let lastAudioAt=null,pausedByPlayback=false;
   const newTurn=()=>{
     let finalize;
     const finalization=new Promise(resolve=>{finalize=resolve;});
-    return {text:'',finished:false,opened:false,overflow:false,changedAfterFinal:false,ended:false,finalization,finalize};
+    return {text:'',finished:false,opened:false,overflow:false,changedAfterFinal:false,ended:false,interrupted:false,epoch:null,modernBad:false,activityStarts:0,finalization,finalize};
   };
   let turn=newTurn(),approvedUsed=false,groundedTranscript='',suggestions=null,searchPresented=false;
+  const pendingApproved=new Map(),seenApproved=new Set();
+  const approvedEnabled=!search&&capabilities.devJobs===true&&capabilities.devMode==='local-readme'&&capabilities.submitApproved===true;
+  const approvedWindow=Number.isFinite(approvedWaitMs)?Math.max(0,Math.min(3000,approvedWaitMs)):0;
+  let wireCount=0,wireEnded=false;
+  const wire=code=>{if(approvedEnabled&&wireCount<128&&wireCodes.has(code)){wireCount++;try{reportApprovedWire(code);}catch{/* Diagnostic only. */}}};
+  const endWire=()=>{if(!wireEnded){wireEnded=true;wire('session_end');}};
+  const abortApproved=(record,suppress=false)=>{if(suppress)record.suppressed=true;record.controller?.abort();};
+  const abortTurn=(which,suppress=false)=>{for(const record of pendingApproved.values())if(!which||record.turn===which)abortApproved(record,suppress);};
   let reading=Promise.resolve(),queue=Promise.resolve(),stop,fail;
   const done=new Promise((resolve,reject)=>{stop=resolve;fail=reject;});
-  const reject=()=>{if(!closed)fail(Object.assign(Error('Gemini voice session failed'),{setupFailed:!ready}));};
-  const close=()=>stop();
+  const reject=()=>{if(!closed){ending=true;endWire();abortTurn(null,true);fail(Object.assign(Error('Gemini voice session failed'),{setupFailed:!ready}));}};
+  const close=()=>{ending=true;endWire();abortTurn(null,true);stop();};
   const send=value=>{
     if(socket.readyState!==1)throw Error('Gemini socket closed');
     socket.send(JSON.stringify(value));
@@ -148,14 +176,58 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
   const onOpen=()=>{try{send(setupMessage({search,capabilities}));}catch{reject();}};
   const onClose=()=>{if(ready)close();else reject();};
   const onMessage=event=>{
+    const receivedAt=performance.now();
     // Parse the input transcription as it arrives, independent of the tool
     // response queue. The Live API can deliver the transcription after a
     // function call. Keep it tied to this turn (never the next user's turn).
     reading=reading.then(async()=>{
-      if(closed||signal?.aborted)return;
+      if(closed||ending||signal?.aborted)return;
       const raw=typeof event.data==='string'?event.data:await event.data.text();
+      if(closed||ending||signal?.aborted)return;
       const message=JSON.parse(raw),input=message.serverContent?.inputTranscription;
-      const requestTurn=turn;
+      const requestTurn=turn,records=new Map();
+      if(approvedEnabled){
+        const voice=message.voiceActivity,offset=audioOffset(voice?.audioOffset);
+        if(voice?.type==='ACTIVITY_START'){
+          wire('activity_start');
+          abortTurn(requestTurn); // A later speech start cannot authorize an earlier tool call.
+          requestTurn.activityStarts=Math.min(2,requestTurn.activityStarts+1);
+          if(requestTurn.epoch||offset===null)requestTurn.modernBad=true;
+          else requestTurn.epoch={start:offset,end:null,segment:null};
+        }else if(voice?.type==='ACTIVITY_END'){
+          wire('activity_end');
+          const epoch=requestTurn.epoch;
+          if(!epoch||epoch.end!==null||offset===null||offset<=epoch.start)requestTurn.modernBad=true;
+          else epoch.end=offset;
+        }
+        if(message.serverContent?.interimInputTranscription){
+          wire('interim');
+          // An unexpected new partial after the complete observed interval
+          // cannot extend or reauthorize a previously finalized utterance.
+          if(modernTranscript(requestTurn,requestTurn.epoch)!==null)requestTurn.modernBad=true;
+        }
+        if(input&&typeof input==='object'){
+          wire(input.finished===true?'input_finished_true':input.finished===false?'input_finished_false':'input_missing_finished');
+          if(!Object.hasOwn(input,'finished')){
+            const epoch=requestTurn.epoch,start=audioOffset(input.startOffset),end=audioOffset(input.endOffset);
+            wire(start!==null&&end!==null&&end>start?'input_offsets_valid':'input_offsets_missing_or_invalid');
+            if(!epoch||epoch.segment||start===null||end===null||end<=start||typeof input.text!=='string'||!input.text||input.text.length>1000)
+              requestTurn.modernBad=true;
+            else epoch.segment={start,end,text:input.text};
+          }else if(input.finished!==true)requestTurn.modernBad=true;
+        }
+        if(modernTranscript(requestTurn,requestTurn.epoch)!==null)requestTurn.finalize();
+        if(Array.isArray(message.toolCallCancellation?.ids)){
+          wire('tool_cancel');
+          for(const id of message.toolCallCancellation.ids){
+            const record=pendingApproved.get(id);
+            if(record)abortApproved(record,true);
+          }
+        }
+        if(message.serverContent?.interrupted){
+          wire('interrupted');requestTurn.interrupted=true;requestTurn.finalize();abortTurn(requestTurn,true);
+        }
+      }
       if(typeof input?.text==='string'&&input.text){
         if(requestTurn.finished&&input.text!==requestTurn.text)requestTurn.changedAfterFinal=true;
         const combined=input.text.startsWith(requestTurn.text)?input.text:requestTurn.text+input.text;
@@ -163,7 +235,24 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
         requestTurn.text=combined.slice(-1000);
       }
       if(input?.finished===true){requestTurn.finished=true;requestTurn.finalize();}
-      if(message.serverContent?.turnComplete){requestTurn.ended=true;requestTurn.finalize();turn=newTurn();}
+      if(message.serverContent?.turnComplete){wire('turn_end');requestTurn.ended=true;requestTurn.finalize();abortTurn(requestTurn);turn=newTurn();}
+      if(message.goAway){abortTurn(null,true);}
+      if(approvedEnabled&&Array.isArray(message.toolCall?.functionCalls)){
+        for(const call of message.toolCall.functionCalls){
+          if(call?.name!==approvedTool||typeof call.id!=='string'||!call.id||call.id.length>128)continue;
+          wire('tool_call');
+          if(seenApproved.has(call.id)){
+            const previous=records.get(call.id)||pendingApproved.get(call.id);
+            if(previous)abortApproved(previous,true);
+            if(!records.has(call.id))records.set(call.id,{suppressed:true});
+            continue;
+          }
+          if(seenApproved.size>=32)continue;
+          seenApproved.add(call.id);
+          const record={turn:requestTurn,epoch:requestTurn.epoch,deadline:receivedAt+approvedWindow,controller:new AbortController(),suppressed:false};
+          records.set(call.id,record);pendingApproved.set(call.id,record);
+        }
+      }
       queue=queue.then(async()=>{
       if(closed||signal?.aborted)return;
       if(message.setupComplete&&!ready){
@@ -234,19 +323,34 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
         }
       }
       if(!closed&&!signal?.aborted&&message.toolCall?.functionCalls){
-        activity=now();const response=await toolResponse(message.toolCall.functionCalls,client.tool,{open,signal,capabilities,search,local,reportApprovedGate,permitLocal:async(name,args)=>{
+        const requestSignal=id=>{
+          const record=records.get(id);return record?.controller?(signal?AbortSignal.any([signal,record.controller.signal]):record.controller.signal):AbortSignal.abort();
+        };
+        activity=now();const response=await toolResponse(message.toolCall.functionCalls,client.tool,{open,signal,capabilities,search,local,reportApprovedGate,
+          approvedSignal:requestSignal,approvedCancelled:id=>records.get(id)?.suppressed===true,
+          permitLocal:async(name,args,id)=>{
           if(name===approvedTool){
             let code;
-            if(approvedUsed||requestTurn.opened)code='already_used';
+            const record=records.get(id),gateSignal=requestSignal(id);
+            if(!record||approvedUsed||requestTurn.opened)code='already_used';
             else {
-              if(!requestTurn.finished&&!requestTurn.ended&&approvedWaitMs>0){
-                const timer=new AbortController(),waitSignal=signal?AbortSignal.any([signal,timer.signal]):timer.signal;
-                try{await Promise.race([requestTurn.finalization,delay(approvedWaitMs,undefined,{signal:waitSignal}).catch(()=>{})]);}
-                finally{timer.abort();}
+              const modern=()=>modernTranscript(requestTurn,record.epoch);
+              const remaining=record.deadline-performance.now();
+              let timedOut=false;
+              if(!requestTurn.finished&&modern()===null&&!requestTurn.ended&&!requestTurn.interrupted&&!gateSignal.aborted&&remaining>0){
+                const timer=new AbortController(),waitSignal=AbortSignal.any([gateSignal,timer.signal]);
+                try{
+                  const outcome=await Promise.race([requestTurn.finalization,delay(Math.ceil(remaining),'timeout',{signal:waitSignal}).catch(()=>{})]);
+                  timedOut=outcome==='timeout';
+                }finally{timer.abort();}
               }
-              if(closed||signal?.aborted||requestTurn.ended||!requestTurn.finished)code='unfinished_transcript';
-              else if(requestTurn.overflow||requestTurn.changedAfterFinal)code='not_explicit';
-              else code=approvedDevIntent(args,requestTurn.text);
+              if(closed||ending||gateSignal.aborted||requestTurn.ended||requestTurn.interrupted)code='unfinished_transcript';
+              else if(timedOut||performance.now()>=record.deadline){wire('timeout');code='unfinished_transcript';}
+              else if(requestTurn.overflow||requestTurn.changedAfterFinal||requestTurn.activityStarts>1)code='not_explicit';
+              else {
+                const text=requestTurn.finished?requestTurn.text:modern();
+                code=text===null?'unfinished_transcript':approvedDevIntent(args,text);
+              }
             }
             if(code!=='accepted'){gateReport(reportApprovedGate,code);return false;}
             approvedUsed=true;requestTurn.opened=true;return true;
@@ -263,7 +367,8 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
           if(permitted)requestTurn.opened=true;
           return permitted;
         }});
-        if(!closed&&!signal?.aborted)send(response);
+        for(const [id,record] of records)if(pendingApproved.get(id)===record)pendingApproved.delete(id);
+        if(!closed&&!ending&&!signal?.aborted&&response.toolResponse.functionResponses.length)send(response);
       }
       }).catch(reject);
     }).catch(reject);
@@ -288,7 +393,7 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
     await client.patch({avatar:null,caption:null}).catch(()=>{});
   }
 }
-export async function runProvider({key,client=displayClient(),signal,call=runCall,sleep=delay,retryMs=500,reportUsage=()=>{},search=false,searchDisplay,local=capabilityClient(),reportApprovedGate=()=>{}}){
+export async function runProvider({key,client=displayClient(),signal,call=runCall,sleep=delay,retryMs=500,reportUsage=()=>{},search=false,searchDisplay,local=capabilityClient(),reportApprovedGate=()=>{},reportApprovedWire=()=>{}}){
   // Validate locally without a network call. The provider is idle until an
   // explicit microphone/physical-button press POSTs the existing overlay action.
   socketURL(key);
@@ -310,7 +415,7 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
       await client.mic('calling',false);
       await client.status('speaking','接続中…');
       const capabilities=await local.discover(callSignal);
-      const active=call({key,client,signal:callSignal,reportUsage,reportApprovedGate,search:searchEnabled,searchDisplay,capabilities,local}).then(()=>null,error=>error);
+      const active=call({key,client,signal:callSignal,reportUsage,reportApprovedGate,reportApprovedWire,search:searchEnabled,searchDisplay,capabilities,local}).then(()=>null,error=>error);
       const enable=sleep(800,undefined,{signal:callSignal}).then(()=>client.mic('calling')).catch(()=>{});
       // One long-poll at a time; don't race independent waiters across calls.
       const ending=(async()=>{

@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {setupMessage,socketURL,audioMessage,caption,audible,toolResponse,media,displayClient,runCall,runProvider} from '../live.mjs';
 const tick=()=>delay(1);
-const until=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await tick();}throw Error('Timeout');};
+const until=async predicate=>{for(let i=0;i<500;i++){if(predicate())return;await tick();}throw Error('Timeout');};
 const loud=Buffer.from([0,16,0,16]);
 class Socket extends EventTarget{
   readyState=0;bufferedAmount=0;sent=[];closeCode=null;
@@ -207,9 +207,9 @@ test('capability invocation needs finalized current user text, exact name and on
 const approvedCaps={devJobs:true,devMode:'local-readme',submitApproved:true};
 const approvedCall=(id,args={})=>({id,name:'submit_approved_dev_job',args});
 const inputText=(text,finished=true)=>({serverContent:{inputTranscription:{text,finished}}});
-test('approved job gateway uses same finalized turn, rejects partial/negative/other speech and accepts one call only',async()=>{
- const f=fixture(),diagnostics=[],calls=[];
- const running=f.start({capabilities:approvedCaps,approvedWaitMs:15,reportApprovedGate:c=>diagnostics.push(c),
+test('approved job gateway uses same finalized turn, rejects partial/negative/other speech and accepts one call only',async t=>{
+ const f=fixture(),diagnostics=[],calls=[];t.after(()=>f.controller.abort());
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:100,reportApprovedGate:c=>diagnostics.push(c),
   local:{run:async(name,args)=>{calls.push({name,args});return {ok:true,status:'queued'};}}});
  f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
  const declared=f.socket.sent[0].setup.tools[0].functionDeclarations.map(d=>d.name);
@@ -299,5 +299,206 @@ test('search-enabled call never exposes or invokes approved development tool',as
  f.socket.message({toolCall:{functionCalls:[approvedCall('hidden')]}});
  await until(()=>f.socket.sent.length===2);
  assert.deepEqual(calls,[]);assert.deepEqual(diagnostics,[]);
+ f.controller.abort();await running;
+});
+
+const voiceActivity=(type,audioOffset)=>({voiceActivity:{type,audioOffset}});
+const offsetText=(text,startOffset,endOffset)=>({serverContent:{inputTranscription:{text,startOffset,endOffset}}});
+const approvedPhrase='承認済みの開発を始めてください';
+test('modern single segment with exact observed activity offsets, late input final and same epoch',async()=>{
+ const f=fixture(),calls=[],wire=[],gate=[];
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:250,reportApprovedGate:c=>gate.push(c),reportApprovedWire:c=>wire.push(c),
+  local:{run:async(name,args)=>{calls.push([name,args]);return {ok:true,status:'queued'};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message(voiceActivity('ACTIVITY_START','1.123456789s'));
+ f.socket.message({serverContent:{interimInputTranscription:{text:'PRIVATE PARTIAL'}}});
+ f.socket.message({toolCall:{functionCalls:[approvedCall('modern')]}});
+ f.socket.message(voiceActivity('ACTIVITY_END','3.000s'));
+ f.socket.message(offsetText(approvedPhrase,'1.123456789s','3s'));
+ await until(()=>f.socket.sent.length===2);
+ assert.deepEqual(calls,[['submit_approved_dev_job',{}]]);
+ assert.deepEqual(gate,['accepted']);
+ assert.deepEqual(wire,['activity_start','interim','tool_call','activity_end','input_missing_finished','input_offsets_valid']);
+ assert.ok(!JSON.stringify(wire).includes('PRIVATE'));
+ f.controller.abort();await running;
+});
+
+test('modern input without exact complete utterance proof is never executable',async()=>{
+ const scenarios=[
+  ['missing final flag only',[offsetText(approvedPhrase,'1s','2s')]],
+  ['missing offsets',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),{serverContent:{inputTranscription:{text:approvedPhrase}}}]],
+  ['no end',[voiceActivity('ACTIVITY_START','1s'),offsetText(approvedPhrase,'1s','2s')]],
+  ['invalid activity duration',[voiceActivity('ACTIVITY_START','NaN'),voiceActivity('ACTIVITY_END','2s'),offsetText(approvedPhrase,'1s','2s')]],
+  ['invalid transcript duration',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText(approvedPhrase,'1e0s','2s')]],
+  ['gap',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText(approvedPhrase,'1.000000001s','2s')]],
+  ['overlap',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText(approvedPhrase,'0.9s','2s')]],
+  ['multiple chunks',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText('承認済みの開発を','1s','1.5s'),offsetText('始めてください','1.5s','2s')]],
+  ['duplicate chunks',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText(approvedPhrase,'1s','2s'),offsetText(approvedPhrase,'1s','2s')]],
+  ['negative',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText('承認済みの開発を開始しないでください','1s','2s')]],
+  ['question',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText('承認済みの開発を始めてください？','1s','2s')]],
+  ['prior turn',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText(approvedPhrase,'1s','2s'),{serverContent:{turnComplete:true}}]],
+  ['new activity',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText(approvedPhrase,'1s','2s'),voiceActivity('ACTIVITY_START','3s')]],
+  ['new interim',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),offsetText(approvedPhrase,'1s','2s'),{serverContent:{interimInputTranscription:{text:'まだ'}}}]],
+  ['explicitly unfinished despite offsets',[voiceActivity('ACTIVITY_START','1s'),voiceActivity('ACTIVITY_END','2s'),{serverContent:{inputTranscription:{text:approvedPhrase,startOffset:'1s',endOffset:'2s',finished:false}}}]],
+ ];
+ for(const [label,events] of scenarios){
+  const f=fixture(),calls=[],wire=[],gate=[];
+  const running=f.start({capabilities:approvedCaps,approvedWaitMs:30,reportApprovedWire:c=>wire.push(c),reportApprovedGate:c=>gate.push(c),
+   local:{run:async()=>{calls.push(true);return {ok:true};}}});
+  f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+  for(const event of events)f.socket.message(event);
+  f.socket.message({toolCall:{functionCalls:[approvedCall('deny')]}});
+  await until(()=>f.socket.sent.length===2);
+  assert.deepEqual(calls,[],label);assert.ok(f.socket.sent.at(-1).toolResponse.functionResponses[0].response.error,label);
+  assert.notEqual(gate.at(-1),'accepted',label);
+  if(label==='missing final flag only')assert.deepEqual(wire,['input_missing_finished','input_offsets_valid','tool_call','timeout']);
+  f.controller.abort();await running;
+ }
+});
+
+test('an approved tool issued before activity cannot borrow a later utterance',async()=>{
+ const f=fixture(),calls=[];
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:30,
+  local:{run:async()=>{calls.push(true);return {ok:true};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message({toolCall:{functionCalls:[approvedCall('early')]}});
+ f.socket.message(voiceActivity('ACTIVITY_START','1s'));
+ f.socket.message(voiceActivity('ACTIVITY_END','2s'));
+ f.socket.message(offsetText(approvedPhrase,'1s','2s'));
+ await until(()=>f.socket.sent.length===2);
+ assert.deepEqual(calls,[]);
+ f.controller.abort();await running;
+});
+
+test('cancellation before final transcript suppresses only matching approved response and retains other calls',async()=>{
+ const f=fixture(),calls=[],wire=[];
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:70,reportApprovedWire:c=>wire.push(c),
+  local:{run:async()=>{calls.push(true);return {ok:true};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message({toolCall:{functionCalls:[approvedCall('cancelled'),{id:'ordinary',name:'show_kpi',args:{}}]}});
+ f.socket.message({toolCallCancellation:{ids:['cancelled']}});
+ f.socket.message(inputText(approvedPhrase));
+ await until(()=>f.socket.sent.length===2);
+ assert.deepEqual(calls,[]);
+ assert.deepEqual(f.socket.sent.at(-1).toolResponse.functionResponses,[{id:'ordinary',name:'show_kpi',response:{result:{ok:true}}}]);
+ assert.deepEqual(wire,['tool_call','tool_cancel','input_finished_true']);
+ f.controller.abort();await running;
+});
+
+test('cancellation and interruption invalidate an outstanding approved invocation; no retry or stale response',async t=>{
+ const f=fixture(),calls=[],wire=[],gate=[];t.after(()=>f.controller.abort());
+ const running=f.start({capabilities:approvedCaps,reportApprovedWire:c=>wire.push(c),reportApprovedGate:c=>gate.push(c),
+  local:{run:async(_name,_args,_caps,{signal})=>{
+   calls.push(signal);return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('SYNTHETIC_SECRET_CANCELLATION_ERROR')),{once:true}));
+  }}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message(inputText(approvedPhrase));
+ f.socket.message({toolCall:{functionCalls:[approvedCall('pending')]}});
+ await until(()=>calls.length===1);
+ f.socket.message({toolCallCancellation:{ids:['pending']}});
+ await until(()=>calls[0].aborted);await until(()=>gate.includes('helper_rejected'));
+ assert.equal(f.socket.sent.length,1);
+ f.socket.message({serverContent:{interrupted:true}});
+ f.socket.message({serverContent:{turnComplete:true}});
+ f.socket.message(inputText(approvedPhrase));
+ f.socket.message({toolCall:{functionCalls:[approvedCall('retry')]}});
+ await until(()=>f.socket.sent.length===2);assert.equal(calls.length,1);
+ assert.deepEqual(gate,['helper_rejected','already_used']);
+ assert.deepEqual(wire,['input_finished_true','tool_call','tool_cancel','interrupted','turn_end','input_finished_true','tool_call']);
+ assert.ok(!JSON.stringify(f.socket.sent).includes('SYNTHETIC_SECRET_CANCELLATION_ERROR'));
+ f.controller.abort();await running;
+});
+
+test('interruption and socket close before proof refuse pending approved calls',async()=>{
+ for(const end of ['interrupted','close']){
+  const f=fixture(),calls=[];
+  const running=f.start({capabilities:approvedCaps,approvedWaitMs:100,
+   local:{run:async()=>{calls.push(true);return {ok:true};}}});
+  f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+  f.socket.message({toolCall:{functionCalls:[approvedCall('waiting')]}});
+  if(end==='interrupted'){
+   f.socket.message({serverContent:{interrupted:true}});
+   f.socket.message(inputText(approvedPhrase));
+   await delay(30);assert.equal(f.socket.sent.length,1);
+   f.controller.abort();
+  }else f.socket.close(1000);
+  await running;assert.deepEqual(calls,[]);
+ }
+});
+
+test('modern segment may arrive before activity end but never before its start or across epochs',async t=>{
+ const f=fixture(),calls=[];t.after(()=>f.controller.abort());
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:40,local:{run:async()=>{calls.push(true);return {ok:true};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message(voiceActivity('ACTIVITY_START','1s'));
+ f.socket.message(offsetText(approvedPhrase,'1s','2s'));
+ f.socket.message({toolCall:{functionCalls:[approvedCall('valid-reversed')]}});
+ f.socket.message(voiceActivity('ACTIVITY_END','2s'));
+ await until(()=>f.socket.sent.length===2);assert.deepEqual(calls,[true]);
+ f.controller.abort();await running;
+});
+
+test('legacy explicit final cannot authorize an earlier tool against a later VAD epoch',async t=>{
+ const f=fixture(),calls=[];t.after(()=>f.controller.abort());
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:30,local:{run:async()=>{calls.push(true);return {ok:true};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message({toolCall:{functionCalls:[approvedCall('early-legacy')]}});
+ f.socket.message(voiceActivity('ACTIVITY_START','1s'));
+ f.socket.message(voiceActivity('ACTIVITY_END','2s'));
+ f.socket.message(inputText(approvedPhrase));
+ await until(()=>f.socket.sent.length===2);assert.deepEqual(calls,[]);
+ f.socket.message({serverContent:{turnComplete:true}});
+ f.socket.message(voiceActivity('ACTIVITY_START','3s'));
+ f.socket.message(voiceActivity('ACTIVITY_END','4s'));
+ f.socket.message(voiceActivity('ACTIVITY_START','5s'));
+ f.socket.message(voiceActivity('ACTIVITY_END','6s'));
+ f.socket.message(inputText(approvedPhrase));
+ f.socket.message({toolCall:{functionCalls:[approvedCall('ambiguous')]}});
+ await until(()=>f.socket.sent.length===3);assert.deepEqual(calls,[]);
+ f.controller.abort();await running;
+});
+
+test('duplicate tool ID while pending or after response does not dispatch or emit an extra response',async t=>{
+ const f=fixture(),calls=[];t.after(()=>f.controller.abort());
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:40,local:{run:async()=>{calls.push(true);return {ok:true};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message({toolCall:{functionCalls:[approvedCall('dup')]}});
+ f.socket.message({toolCall:{functionCalls:[approvedCall('dup'),approvedCall('dup')]}});
+ f.socket.message(inputText(approvedPhrase));
+ await delay(60);assert.equal(f.socket.sent.length,1);assert.deepEqual(calls,[]);
+ f.socket.message({toolCall:{functionCalls:[approvedCall('valid')]}});
+ await until(()=>f.socket.sent.length===2);assert.deepEqual(calls,[true]);
+ f.socket.message({toolCall:{functionCalls:[approvedCall('valid')]}});
+ await delay(30);assert.equal(f.socket.sent.length,2);assert.deepEqual(calls,[true]);
+ f.controller.abort();await running;
+});
+
+test('normal turn completion or goAway never finalizes pending approved input',async t=>{
+ for(const end of ['turnComplete','goAway']){
+  const f=fixture(),calls=[];t.after(()=>f.controller.abort());
+  const running=f.start({capabilities:approvedCaps,approvedWaitMs:100,local:{run:async()=>{calls.push(true);return {ok:true};}}});
+  f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+  f.socket.message({toolCall:{functionCalls:[approvedCall('waiting-completion')]}});
+  if(end==='turnComplete'){
+   f.socket.message({serverContent:{turnComplete:true,inputTranscription:{text:approvedPhrase}}});
+   await until(()=>f.socket.sent.length===2);
+   f.controller.abort();
+  }else f.socket.message({goAway:{}});
+  await running;assert.deepEqual(calls,[]);
+ }
+});
+
+test('approved deadline starts at wire arrival, not when earlier serial tool operation completes',async t=>{
+ const f=fixture(),calls=[],wire=[];t.after(()=>f.controller.abort());
+ let release;f.client.tool=async()=>{await new Promise(resolve=>{release=resolve;});return {ok:true};};
+ const running=f.start({capabilities:approvedCaps,approvedWaitMs:20,reportApprovedWire:c=>wire.push(c),
+  local:{run:async()=>{calls.push(true);return {ok:true};}}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message({toolCall:{functionCalls:[{id:'slow',name:'show_kpi',args:{}},approvedCall('expires')]}});
+ await until(()=>release);f.socket.message(inputText(approvedPhrase));
+ await delay(40);release();
+ await until(()=>f.socket.sent.length===2);
+ assert.deepEqual(calls,[]);assert.ok(f.socket.sent.at(-1).toolResponse.functionResponses[1].response.error);
+ assert.deepEqual(wire,['tool_call','input_finished_true','timeout']);
  f.controller.abort();await running;
 });

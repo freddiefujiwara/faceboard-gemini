@@ -18,7 +18,7 @@ try{
   // Setting the environment variable to 0 preserves voice-only mode.
   const search=browserAvailable()&&process.env.FACEBOARD_GEMINI_SEARCH!=='0';
   if(search)searchDisplay=createSearchDisplay();
-  await runProvider({key:apiKey,client:displayClient(),signal:controller.signal,search,searchDisplay,reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code)});
+  await runProvider({key:apiKey,client:displayClient(),signal:controller.signal,search,searchDisplay,reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
 }catch{
   console.error('Faceboard Gemini needs a private API key file and a working local display.');
   process.exitCode=1;

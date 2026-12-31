@@ -126,8 +126,18 @@ changes only the approved public README. It does not run repository code.
 With Google Search off, a new local helper can start the single
 operator-approved job without speaking a repository or task name. Say
 `開発開始` (start the approved development).
-The adapter must receive the final current user transcript. Questions,
-negation, incomplete speech, and repeated tool calls do not start a job.
+The adapter must receive proof of the final current user transcript.
+A legacy explicit `finished:true` value can establish that transcript.
+For the documented BidiGenerateContent activity and offset fields, the
+adapter also accepts one input transcript segment only if exact start
+and end offsets cover the sole observed audio activity interval of the
+same pending tool call. A fixed three-second maximum starts when the
+tool call arrives, not after another tool completes. A missing `finished` value by itself is never
+proof. Interim transcription, gaps, multiple segments, unclear ordering,
+questions, negation, interruption and repeated calls do not start a job.
+The current Gemini model may not send all the required boundary fields;
+in that case the gate refuses rather than inferring their meaning.
+No API setup option or second paid model call is added.
 Only one accepted start can be attempted per voice session; a new
 explicit request in a new session is safe to retry because the worker
 deduplicates the approval. No task or repository is inferred from audio.
@@ -138,7 +148,23 @@ to an older helper. An older supported local worker may still require
 the registered alias and exact approved task in the current speech.
 The adapter can check or cancel the exact job ID. For diagnosis,
 `gemini-dev-gate` reports only a fixed result code, never the transcript,
-audio, tool inputs or credentials.
+audio, tool inputs or credentials. `gemini-dev-wire` reports a bounded
+sequence of fixed wire event categories (input flag present/absent,
+input offset pair valid/missing-or-invalid, interim, activity start/end, tool call/cancellation, interruption,
+turn/session end or timeout). No transcript text, offsets, IDs or audio
+are recorded.
+
+Cancellation prevents a pending helper call and suppresses its stale
+tool response. If the local worker accepted a request before an
+interruption, aborting the helper process does not undo that job.
+The separate one-shot approval and durable worker status prevent an
+automatic resubmission. Check the existing job instead of claiming
+that it was rolled back.
+
+See the official [Live API server message and transcription
+contract](https://aistudio.google.com/api-reference/live).
+The model's `turnComplete` marks its output turn completion; it is not
+a user input final-transcription signal.
 An `awaiting_review` status means the worker prepared a verified local
 change. It is not a GitHub PR. The operator reviews the actual diff and
 approves its digest separately. Only the trusted operator can publish.
