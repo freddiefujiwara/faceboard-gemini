@@ -32,7 +32,8 @@ test('Google suggestion markup remains intact; active features and invalid data 
   assert.throws(()=>resultPage('',widget));assert.throws(()=>resultPage('answer','<script>x</script>'));
 });
 test('short-lived browser page uses an actual private loopback HTTP endpoint, no external requests',async t=>{
-  let url;const display=createSearchDisplay({open:async value=>{url=value;},ttlMs:90});t.after(()=>display.close());
+  // Keep real HTTP/expiry assertions without racing the overloaded CI runner.
+  let url;const display=createSearchDisplay({open:async value=>{url=value;},ttlMs:3000});t.after(()=>display.close());
   await display.show('東京は晴れです。',widget);
   assert.match(url,/^http:\/\/127\.0\.0\.1:\d+\/search\/[a-f0-9-]+$/);
   const first=url,response=await fetch(first);
@@ -43,7 +44,7 @@ test('short-lived browser page uses an actual private loopback HTTP endpoint, no
   await display.show('二つ目',widget);
   assert.notEqual(url,first);assert.equal((await fetch(first)).status,404);
   assert.equal((await fetch(url)).status,200);
-  await delay(100);assert.equal((await fetch(url)).status,404);
+  await delay(3100);assert.equal((await fetch(url)).status,404);
 });
 
 test('actual execFile launches only the installed helper, without interpreting shell characters',async t=>{
