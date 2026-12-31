@@ -97,3 +97,21 @@ console.log(JSON.stringify({ok:true,jobId:${JSON.stringify(id)},status:'awaiting
   assert.equal(JSON.parse(stdout).status,'awaiting_review');
  }finally{await rm(home,{force:true,recursive:true});}
 });
+
+test('local status returns only canonical operator-approved PR URL, not raw receipt',async()=>{
+ const repo='freddiefujiwara/fixture',url='https://github.com/'+repo+'/pull/27';
+ const client=(receipt,mode='local-readme')=>devJobClient({select:()=>mode,ready:()=>true,run:async r=>r.operation==='discover'?{ok:true,devJobs:true,mode}:{ok:true,jobId:id,...receipt}});
+ const verified=client({status:'published',repository:repo,prUrl:url,summary:'raw receipt hidden'});
+ assert.equal(await verified.discover(),true);
+ assert.deepEqual(await verified.run('job_status',{jobId:id}),{ok:true,jobId:id,status:'published',summary:'Operator-approved GitHub pull request verified; merge is separate.',prUrl:url});
+ for(const receipt of [
+  {status:'awaiting_review',prUrl:url,repository:repo},
+  {status:'published',prUrl:url},
+  {status:'published',prUrl:url,repository:'freddiefujiwara/other'},
+  {status:'published',prUrl:url+'?token=fixture',repository:repo},
+  {status:'published',prUrl:'https://evil.example/'+repo+'/pull/27',repository:repo},
+  {status:'published',prUrl:'https://github.com/other/repo/pull/27',repository:'other/repo'},
+  {status:'published',prUrl:null,repository:repo},
+ ]){const bad=client(receipt);assert.equal(await bad.discover(),true);await assert.rejects(bad.run('job_status',{jobId:id}));}
+ const fixture=client({status:'published',repository:repo,prUrl:url},'fixture');assert.equal(await fixture.discover(),true);await assert.rejects(fixture.run('job_status',{jobId:id}));
+});
