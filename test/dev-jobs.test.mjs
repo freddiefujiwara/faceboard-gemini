@@ -115,3 +115,83 @@ test('local status returns only canonical operator-approved PR URL, not raw rece
  ]){const bad=client(receipt);assert.equal(await bad.discover(),true);await assert.rejects(bad.run('job_status',{jobId:id}));}
  const fixture=client({status:'published',repository:repo,prUrl:url},'fixture');assert.equal(await fixture.discover(),true);await assert.rejects(fixture.run('job_status',{jobId:id}));
 });
+
+test('single approved start accepts only an exact explicit normalized imperative',async()=>{
+ const {approvedDevIntent}=await import('../dev-jobs.mjs');
+ for(const phrase of ['承認済みの開発を始めてください。','承認した開発を開始してください',
+  '承認済みの開発をお願いします','承認済みの作業を開始して','承認済みの開発ジョブを実行してください',
+  '承認済み の 開発 お願いします！','承認済みの、開発を始めてください。']){
+  assert.equal(approvedDevIntent({},phrase),'accepted',phrase);
+ }
+ for(const phrase of ['承認済みの開発を開始しないでください','まだ承認済みの開発を始めないで',
+  '承認済みの開発は保留','承認した開発を始めてください。待ってください']){
+  assert.equal(approvedDevIntent({},phrase),'negative_intent',phrase);
+ }
+ for(const phrase of ['承認済みの開発を開始してもいいですか？','「承認済みの開発を開始してください」と言いました',
+  '承認済みの開発を始めてください？','開発を始めてください','もし承認済みの開発を始めてください',
+  '承認済みの開発を始めてください。別の作業もお願いします','承認済みの開発を始めてください'.repeat(100)]){
+  assert.equal(approvedDevIntent({},phrase),'not_explicit',phrase.slice(0,60));
+ }
+ assert.equal(approvedDevIntent({repoAlias:'secret'},'承認済みの開発を始めてください'),'not_explicit');
+ assert.equal(approvedDevIntent([],'承認済みの開発を始めてください'),'not_explicit');
+});
+
+test('new opt-in only on exact v2 discovery and never routes legacy submit',async()=>{
+ const calls=[];
+ const dev=devJobClient({select:()=> 'local-readme-v2',ready:selection=>selection==='local-readme-v2',
+  run:async(request,_signal,selection)=>{calls.push([request,selection]);return request.operation==='discover'?
+   {ok:true,devJobs:true,mode:'local-readme',submitApproved:true}:{ok:true,jobId:id,status:'queued',prUrl:null};}});
+ const local=capabilityClient({available:()=>false,dev}),caps=await local.discover();
+ assert.deepEqual(caps,{readPublic:false,openRegistered:false,readDrive:false,devJobs:true,devMode:'local-readme',submitApproved:true});
+ assert.deepEqual(declarationsFor(caps,false).map(x=>x.name),['submit_approved_dev_job','job_status','cancel_job']);
+ assert.deepEqual(declarationsFor(caps,false)[0].parametersJsonSchema,{type:'object',properties:{},additionalProperties:false});
+ assert.deepEqual(declarationsFor(caps,true),[]);
+ assert.equal((await local.run('submit_approved_dev_job',{},caps)).status,'queued');
+ assert.deepEqual(calls.at(-1),[{version:1,operation:'submit_approved_dev_job'},'local-readme-v2']);
+ await assert.rejects(local.run('submit_approved_dev_job',{task:'secret'},caps));
+ await assert.rejects(local.run('submit_approved_dev_job',{},caps,{search:true}));
+ await assert.rejects(local.run('submit_approved_dev_job',{}, {...caps,submitApproved:false}));
+ await assert.rejects(local.run('submit_dev_job',args,caps));
+ assert.equal(calls.length,2);
+ const legacy=devJobClient({select:()=> 'local-readme-v2',ready:()=>true,run:async r=>r.operation==='discover'?
+  {ok:true,devJobs:true,mode:'local-readme'}:{ok:true,jobId:id,status:'queued',prUrl:null}});
+ const oldLocal=capabilityClient({available:()=>false,dev:legacy}),oldCaps=await oldLocal.discover();
+ assert.equal(oldCaps.submitApproved,undefined);
+ assert.equal(declarationsFor(oldCaps)[0].name,'submit_dev_job');
+ assert.equal((await oldLocal.run('submit_dev_job',args,oldCaps)).status,'queued');
+ await assert.rejects(oldLocal.run('submit_approved_dev_job',{},oldCaps));
+ for(const reply of [{ok:true,devJobs:true,mode:'local-readme',submitApproved:'true'},
+  {ok:true,devJobs:true,mode:'local-readme',submitApproved:true,secret:'raw'},
+  {ok:true,devJobs:true,mode:'fixture',submitApproved:true}]){
+  const malformed=devJobClient({select:()=> 'local-readme-v2',ready:()=>true,run:async()=>reply});
+  assert.equal(await malformed.discover(),false);
+ }
+});
+
+test('actual preferred v2 helper subprocess gets no task, stdin or credentials; unsafe v2 never downgrades',async()=>{
+ const {mkdtemp,mkdir,writeFile,chmod,rm,symlink}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os'),path=(await import('node:path')).default;
+ const {execFile}=await import('node:child_process'),{promisify}=await import('node:util');
+ const home=await mkdtemp(path.join(tmpdir(),'faceboard-approved-helper-'));
+ try{
+  const local=path.join(home,'.local'),bin=path.join(local,'bin');
+  await mkdir(local,{mode:0o700});await mkdir(bin,{mode:0o700});
+  const v2=path.join(bin,'faceboard-dev-local-job-v2'),v1=path.join(bin,'faceboard-dev-local-job');
+  await writeFile(v1,'#!/bin/sh\necho \'{"ok":true,"devJobs":true,"mode":"local-readme"}\'\n');await chmod(v1,0o700);
+  await writeFile(v2,`#!/usr/bin/env node
+if(process.env.GEMINI_API_KEY||process.env.GH_TOKEN||process.env.SSH_AUTH_SOCK)process.exit(9);
+if(process.argv[2]==='discover'){console.log(JSON.stringify({ok:true,devJobs:true,mode:'local-readme',submitApproved:true}));process.exit(0);}
+if(process.argv.length!==3||process.argv[2]!=='submit-approved')process.exit(8);
+let input='';for await(const chunk of process.stdin)input+=chunk;if(input!=='')process.exit(7);
+console.log(JSON.stringify({ok:true,jobId:${JSON.stringify(id)},status:'queued',prUrl:null}));
+`);await chmod(v2,0o700);
+  const importURL=JSON.stringify(new URL('../dev-jobs.mjs',import.meta.url).href);
+  const code=`import {devJobClient} from ${importURL};const c=devJobClient();const ready=await c.discover();console.log(JSON.stringify({ready,approved:c.submitApproved(),...(ready&&c.submitApproved()?{result:await c.run('submit_approved_dev_job',{})}:{})}));`;
+  const invoke=async()=>JSON.parse((await promisify(execFile)(process.execPath,['--input-type=module','-e',code],{env:{...process.env,HOME:home,GEMINI_API_KEY:'FIXTURE',GH_TOKEN:'FIXTURE',SSH_AUTH_SOCK:'FIXTURE'},timeout:5000})).stdout);
+  assert.deepEqual(await invoke(),{ready:true,approved:true,result:{ok:true,jobId:id,status:'queued',summary:'Local README job: queued',prUrl:null}});
+  await chmod(v2,0o770);assert.deepEqual(await invoke(),{ready:false,approved:false});
+  await chmod(v2,0o700);await chmod(bin,0o770);assert.deepEqual(await invoke(),{ready:false,approved:false});await chmod(bin,0o700);
+  await rm(v2);await symlink(v1,v2);assert.deepEqual(await invoke(),{ready:false,approved:false});
+  await rm(v2);assert.deepEqual(await invoke(),{ready:true,approved:false});
+ }finally{await rm(home,{recursive:true,force:true});}
+});

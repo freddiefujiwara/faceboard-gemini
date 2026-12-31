@@ -123,8 +123,22 @@ need the ze server. The operator must approve the exact repository, main
 commit, task, model access and API cost before a job can start. The worker
 changes only the approved public README. It does not run repository code.
 
-With Google Search off, say the registered alias and exact approved task.
-The adapter can submit a job and check or cancel its exact job ID.
+With Google Search off, a new local helper can start the single
+operator-approved job without speaking a repository or task name. Say
+`承認済みの開発を始めてください` (start the approved development).
+The adapter must receive the final current user transcript. Questions,
+negation, incomplete speech, and repeated tool calls do not start a job.
+Only one accepted start can be attempted per voice session; a new
+explicit request in a new session is safe to retry because the worker
+deduplicates the approval. No task or repository is inferred from audio.
+
+The v2 helper is preferred when installed and must report the approved
+start capability. An unsafe or unavailable v2 helper does not fall back
+to an older helper. An older supported local worker may still require
+the registered alias and exact approved task in the current speech.
+The adapter can check or cancel the exact job ID. For diagnosis,
+`gemini-dev-gate` reports only a fixed result code, never the transcript,
+audio, tool inputs or credentials.
 An `awaiting_review` status means the worker prepared a verified local
 change. It is not a GitHub PR. The operator reviews the actual diff and
 approves its digest separately. Only the trusted operator can publish.
