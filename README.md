@@ -114,9 +114,7 @@ and Google Search is disabled, the adapter offers submit, status and cancel
 tools. Only an exact current spoken task and registered alias may be
 submitted. The helper independently verifies its operator-approved task.
 Task text goes through stdin and no API/GitHub key is inherited.
-A job continues outside the voice session. The initial worker only performs
-a synthetic README change; it reports no real PR or shell access. A real
-development runner requires a separate reviewed authorization and isolation.
+A job continues outside the voice session. A succeeded fixture job means its local README checks passed. It does not mean a GitHub PR was created or shell access was granted. A real development runner requires a separate reviewed authorization and isolation.
 
 ## Optional local README development
 
