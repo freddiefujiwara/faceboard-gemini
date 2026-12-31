@@ -1,2 +1,95 @@
-# faceboard-gemini
-Gemini Live voice adapter for Faceboard.
+# Faceboard Gemini
+
+A small optional voice client for Faceboard. It is a separate npm package.
+It uses the same local display API as Muse. It does not modify Muse.
+It opens Google Gemini Live only when you press the microphone.
+It uses the Linux PulseAudio-compatible audio interface (PipeWire works).
+The microphone and speaker must work. Install `pulseaudio-utils` if needed.
+
+## Setup
+
+Start Faceboard 1.0.14 or later. Install this package in a separate user-level npm directory.
+
+```sh
+npm install --prefix ~/.local/share/faceboard-voice --ignore-scripts faceboard-gemini@0.1.3
+faceboard-setup voice --apply
+```
+
+Use this npm release after it is published.
+Use the Faceboard Setup voice installer to add the user service.
+Then open Faceboard settings. Select Gemini Live, paste your own API key
+and save. Switch back to Muse in settings. No key is sent to the browser
+after saving. The saved file is private to your Linux user.
+
+The default model is `gemini-live-1`. Google has a free tier, subject to
+its limits. Your Google project and billing settings apply.
+The app writes token counts from Google's usage reports to the service log. It does not log speech, keys or message contents. The token counts are Google's report fields, not a flat per-minute price.
+The app disconnects after 45 seconds without speech or model output,
+after ten minutes, on the close button, or on a connection error.
+It does not open a microphone or a Google connection while idle.
+The first version uses turn-based audio: while Gemini speaks, local
+microphone audio is not forwarded to avoid speaker feedback.
+
+The six Faceboard UI tools work with facts Gemini knows, that you give it,
+or that it obtains with Google Search. This adapter has no access to your private Muse data,
+calendar, account, or terminal. It cannot run shell commands.
+Actual access to other personal services will need separate work.
+
+## Search and open a web page
+
+When the existing Surface browser opener (`~/.local/bin/surface-web-open`)
+is installed, the adapter enables Google's built-in Search grounding.
+Search can answer current public questions. At the end of a grounded
+turn it displays the answer and the associated Google Search suggestions
+on a private local page. It does not keep this page or search results
+on disk. This is an audio API, not a logged-in browser account.
+
+Say "ブラウザでYouTubeを開いて" to open a page. The adapter uses
+the existing reviewed Surface browser opener, with a single validated
+HTTP/HTTPS URL argument. It does not execute arbitrary commands, read
+the opened page, click a link, or send a secret. An input audio
+transcription is used only in memory to check that you asked to open a page.
+
+Your Gemini project's Google Search quota and billing apply. Search
+may require a paid plan depending on your account and Google limits.
+No billing setting is changed by the adapter. Set
+`FACEBOARD_GEMINI_SEARCH=0` in the optional service environment to turn
+Search off. If a search-enabled connection fails before startup, the
+next explicit microphone press uses voice-only mode until the service
+is restarted. The display tells you when this happens.
+
+- [Google Live API tool combinations](https://ai.google.dev/gemini-api/docs/live-tools#combine-tools)
+- [Google Search grounding terms](https://ai.google.dev/gemini-api/docs/terms#grounding-with-google-search)
+
+## Protocol
+
+- [Gemini Live WebSocket guide](https://ai.google.dev/gemini-api/docs/live-api/get-started-websocket)
+- [Gemini Live tool guide](https://ai.google.dev/gemini-api/docs/live-tools)
+
+## Test
+
+```sh
+npm ci
+npm test
+npm run test:integration
+npm pack --dry-run
+```
+
+Tests use synthetic audio and a local/fake Gemini peer. They do not
+contact Google or use a real API key. A real audio call on the Surface
+needs a user-provided key and a working microphone and speaker.
+
+Speech recognition uses a Japanese language hint. Input pauses during
+speaker playback to prevent feedback; a pause of at least one second
+flushes the audio stream before listening resumes. This is not yet
+full-duplex interruption.
+
+## Source migration
+
+This repository is the home of the Gemini voice adapter previously in
+[Faceboard](https://github.com/freddiefujiwara/faceboard) under
+`providers/gemini`. The first independent release starts at 0.1.3.
+The program, private key location, service name and Faceboard HTTP API
+are unchanged. Keep the older installed adapter until the npm release
+is tested. Install only when the voice call has ended. Muse settings
+and other providers are unchanged.

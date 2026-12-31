@@ -1,0 +1,42 @@
+{
+  "name": "faceboard-gemini",
+  "version": "0.1.3",
+  "description": "Optional Gemini Live adapter for the local Faceboard HTTP API",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "os": [
+    "linux"
+  ],
+  "bin": {
+    "faceboard-gemini": "bin/faceboard-gemini.js"
+  },
+  "files": [
+    "live.mjs",
+    "browser.mjs",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=browser.mjs test/*.test.mjs",
+    "test:integration": "bash integration/test.sh"
+  },
+  "dependencies": {
+    "faceboard-ui": "1.0.5"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/freddiefujiwara/faceboard-gemini.git"
+  },
+  "homepage": "https://github.com/freddiefujiwara/faceboard-gemini#readme",
+  "bugs": {
+    "url": "https://github.com/freddiefujiwara/faceboard-gemini/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}
