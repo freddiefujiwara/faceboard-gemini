@@ -150,7 +150,7 @@ The adapter can check or cancel the exact job ID. For diagnosis,
 `gemini-dev-gate` reports only a fixed result code, never the transcript,
 audio, tool inputs or credentials. `gemini-dev-wire` reports a bounded
 sequence of fixed wire event categories (input flag present/absent,
-interim, activity start/end, tool call/cancellation, interruption,
+input offset pair valid/missing-or-invalid, interim, activity start/end, tool call/cancellation, interruption,
 turn/session end or timeout). No transcript text, offsets, IDs or audio
 are recorded.
 

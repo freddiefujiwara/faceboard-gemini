@@ -15,7 +15,7 @@ const names=new Set(declarations.map(t=>t.name));
 const approvedTool='submit_approved_dev_job';
 const gateCodes=new Set(['accepted','unfinished_transcript','negative_intent','not_explicit','already_used','helper_rejected']);
 const gateReport=(report,code)=>{if(gateCodes.has(code))try{report(code);}catch{/* Diagnostic only. */}};
-const wireCodes=new Set(['input_missing_finished','input_finished_true','input_finished_false','interim','activity_start','activity_end','tool_cancel','tool_call','interrupted','turn_end','session_end','timeout']);
+const wireCodes=new Set(['input_missing_finished','input_offsets_valid','input_offsets_missing_or_invalid','input_finished_true','input_finished_false','interim','activity_start','activity_end','tool_cancel','tool_call','interrupted','turn_end','session_end','timeout']);
 // Duration strings on the documented BidiGenerateContent audio-offset
 // fields, compared exactly as nanoseconds (never floating point or logged).
 function audioOffset(value){
@@ -210,6 +210,7 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
           wire(input.finished===true?'input_finished_true':input.finished===false?'input_finished_false':'input_missing_finished');
           if(!Object.hasOwn(input,'finished')){
             const epoch=requestTurn.epoch,start=audioOffset(input.startOffset),end=audioOffset(input.endOffset);
+            wire(start!==null&&end!==null&&end>start?'input_offsets_valid':'input_offsets_missing_or_invalid');
             if(!epoch||epoch.segment||start===null||end===null||end<=start||typeof input.text!=='string'||!input.text||input.text.length>1000)
               requestTurn.modernBad=true;
             else epoch.segment={start,end,text:input.text};

@@ -318,7 +318,7 @@ test('modern single segment with exact observed activity offsets, late input fin
  await until(()=>f.socket.sent.length===2);
  assert.deepEqual(calls,[['submit_approved_dev_job',{}]]);
  assert.deepEqual(gate,['accepted']);
- assert.deepEqual(wire,['activity_start','interim','tool_call','activity_end','input_missing_finished']);
+ assert.deepEqual(wire,['activity_start','interim','tool_call','activity_end','input_missing_finished','input_offsets_valid']);
  assert.ok(!JSON.stringify(wire).includes('PRIVATE'));
  f.controller.abort();await running;
 });
@@ -351,7 +351,7 @@ test('modern input without exact complete utterance proof is never executable',a
   await until(()=>f.socket.sent.length===2);
   assert.deepEqual(calls,[],label);assert.ok(f.socket.sent.at(-1).toolResponse.functionResponses[0].response.error,label);
   assert.notEqual(gate.at(-1),'accepted',label);
-  if(label==='missing final flag only')assert.deepEqual(wire,['input_missing_finished','tool_call','timeout']);
+  if(label==='missing final flag only')assert.deepEqual(wire,['input_missing_finished','input_offsets_valid','tool_call','timeout']);
   f.controller.abort();await running;
  }
 });
