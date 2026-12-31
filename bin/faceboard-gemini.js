@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {runProvider,displayClient} from '../live.mjs';
+import {selectTransport} from '../interactions.mjs';
 import {browserAvailable,createSearchDisplay} from '../browser.mjs';
 
 const controller=new AbortController();
@@ -16,9 +17,9 @@ try{
   const {apiKey}=JSON.parse(fs.readFileSync(filename,'utf8'));
   // Search requires a local browser for the associated Google suggestions.
   // Setting the environment variable to 0 preserves voice-only mode.
-  const search=browserAvailable()&&process.env.FACEBOARD_GEMINI_SEARCH!=='0';
+  const {search,call}=selectTransport(process.env.FACEBOARD_GEMINI_TRANSPORT,browserAvailable()&&process.env.FACEBOARD_GEMINI_SEARCH!=='0');
   if(search)searchDisplay=createSearchDisplay();
-  await runProvider({key:apiKey,client:displayClient(),signal:controller.signal,search,searchDisplay,reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
+  await runProvider({key:apiKey,client:displayClient(),signal:controller.signal,call,search,searchDisplay,reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
 }catch{
   console.error('Faceboard Gemini needs a private API key file and a working local display.');
   process.exitCode=1;

@@ -172,3 +172,29 @@ After the PR is verified, the adapter can report its URL and published
 status. The model never receives the GitHub token or a shell tool.
 
 See the [Faceboard Setup local development guide](https://github.com/freddiefujiwara/faceboard-setup/tree/main/common/dev-local).
+
+### Optional Live Interactions transport (preview)
+
+The default remains the existing Bidi WebSocket provider. To test Google's
+new Live Interactions WebSocket, set `FACEBOARD_GEMINI_TRANSPORT=interactions`
+on the local Gemini service and restart that service when no call is active.
+Unset it (or set `bidi`) to restore the default. The same private Gemini API
+key and `gemini-live-1` model are used. The key is sent only in the server
+WebSocket authentication header. Sessions use `store: false`. No connection
+or recording starts until you press the microphone button. This preview
+does not enable Google Search: use Bidi for its existing Search and
+attribution behavior.
+
+An approved development job requires a fresh user transcript start, explicit
+final delta(s), and matching transcript stop, plus the exact existing voice
+command. Missing or ambiguous evidence, interruptions, session boundaries
+and repeated commands are rejected. The approved worker remains the
+authority for repository/task scope and one-time execution. No job is
+created by a partial transcript. The transport never reconnects an old
+session with its pending authorization.
+
+See [Google Live Interactions API](https://aistudio.google.com/docs/live-api/live-interactions)
+and [pricing](https://aistudio.google.com/docs/pricing#gemini-live-1). The
+endpoint is in beta. The loopback integration tests use a synthetic peer,
+not Google's live service. Live availability and event ordering on a real
+device still need verification.
