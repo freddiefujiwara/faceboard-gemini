@@ -20,14 +20,17 @@
     "bin",
     "README.md",
     "LICENSE",
-    "dev-jobs.mjs"
+    "dev-jobs.mjs",
+    "interactions.mjs",
+    "interactions-gate.mjs"
   ],
   "scripts": {
-    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=browser.mjs --test-coverage-include=capabilities.mjs --test-coverage-include=dev-jobs.mjs test/*.test.mjs",
+    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=browser.mjs --test-coverage-include=capabilities.mjs --test-coverage-include=dev-jobs.mjs --test-coverage-include=interactions.mjs --test-coverage-include=interactions-gate.mjs test/*.test.mjs",
     "test:integration": "bash integration/test.sh"
   },
   "dependencies": {
-    "faceboard-ui": "1.0.5"
+    "faceboard-ui": "1.0.5",
+    "ws": "8.23.4"
   },
   "repository": {
     "type": "git",
