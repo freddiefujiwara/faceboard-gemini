@@ -24,9 +24,23 @@ after saving. The saved file is private to your Linux user.
 The default model is `gemini-live-1`. Google has a free tier, subject to
 its limits. Your Google project and billing settings apply.
 The app writes token counts from Google's usage reports to the service log. It does not log speech, keys or message contents. The token counts are Google's report fields, not a flat per-minute price.
-The app disconnects after 45 seconds without speech or model output,
-after ten minutes, on the close button, or on a connection error.
-It does not open a microphone or a Google connection while idle.
+The default Bidi voice call ends after 45 seconds without speech or model
+output, after 60 minutes in total (including reconnections), or on the
+close button. It does not open a microphone or a Google connection while idle.
+A single upstream WebSocket has a separate provider lifetime. Faceboard
+enables Google's context-window compression and session resumption and
+refreshes the socket after 55 minutes or when Google sends GoAway earlier.
+Only a current resumable checkpoint at a completed turn is used; the user
+sees 再接続中… until the new connection is ready. If no safe checkpoint is
+available before the connection must end, the call ends instead of starting
+a new conversation or replaying tool actions. A clean checkpoint may also
+recover a transport-loss close; setup, protocol, authorization and quota
+errors are not retried automatically. Automatic reconnects are capped at
+12 per logical call. No resume handle, speech or transcript is written to
+disk or service logs. Provider compression can discard older context; it
+is not a guarantee that every fact from an hour of conversation is retained.
+The optional experimental Interactions transport is not covered by this
+Bidi resumption logic.
 The first version uses turn-based audio: while Gemini speaks, local
 microphone audio is not forwarded to avoid speaker feedback.
 
@@ -34,6 +48,48 @@ The six Faceboard UI tools work with facts Gemini knows, that you give it,
 or that it obtains with Google Search. This adapter has no access to your private Muse data,
 calendar, account, or terminal. It cannot run shell commands.
 Actual access to other personal services will need separate work.
+
+## Verify continuity without waiting an hour
+
+The ordinary Bidi call cap remains 60 minutes. For a controlled test only,
+set the environment variable `FACEBOARD_GEMINI_RECONNECT_TEST=30s` for the
+Gemini adapter, then start it when Faceboard is not in a call. On a systemd
+user service, an authorized operator may temporarily use:
+
+```sh
+systemctl --user set-environment FACEBOARD_GEMINI_RECONNECT_TEST=30s
+systemctl --user restart faceboard-gemini.service
+```
+
+The 30-second deadline requests a connection handoff, waiting for a safe
+completed turn and checkpoint (up to 15 seconds). It does not shorten the
+logical 60-minute call. The test mode accepts only `30s`; use the default
+Bidi transport. Press the microphone once and say a fictional or harmless
+test fact, e.g. 「のし鶏を作っています。次は弱火で7分です。覚えてね」.
+After the model responds, wait for 再接続中… and then 通話中 (do not press the
+microphone again). Ask 「何を作っていて、次の手順は？」 without repeating
+the answer. Verify the actual response recalls both the dish and the 7-minute
+step; a setup success alone does not demonstrate semantic recall.
+
+Use only diagnostic event names in logs:
+
+```sh
+journalctl --user -u faceboard-gemini.service --since '5 minutes ago' --no-pager -o cat \
+  | grep -E '^gemini-display session-(test-30s|connection-limit|goaway|resume-checkpoint|reconnecting|resumed|resume-unavailable|end-[a-z-]+)$'
+```
+
+Expect `session-connection-limit`, `session-resume-checkpoint`,
+`session-reconnecting`, and `session-resumed` on a successful handoff.
+If the adapter logs `session-resume-unavailable`, it did not recover context.
+End with the × button; verify no more reconnect occurs. Restore production
+settings after the test (do not restart while a user call is active):
+
+```sh
+systemctl --user unset-environment FACEBOARD_GEMINI_RECONNECT_TEST
+systemctl --user restart faceboard-gemini.service
+```
+
+Official API: https://aistudio.google.com/docs/live-api/session-management
 
 ## Search and open a web page
 
