@@ -556,3 +556,23 @@ test('grounded fallback uses actual text and explicitly directs longer answers t
  assert.equal(groundedAnswerBoard('長'.repeat(900)).board.objects.at(-1).text,'続き・出典は検索結果のタブで確認');
  assert.throws(()=>groundedAnswerBoard(' '),/Missing/);
 });
+test('real timer authorization and fallback across Gemini turns',async()=>{
+ const {createDeviceTimer}=await import('../timer.mjs');
+ const f=fixture();const events=[];const timer=createDeviceTimer({report:code=>events.push(code)});
+ const running=f.start({timer,localWaitMs:5});
+ f.socket.open();assert.ok(f.socket.sent[0].setup.tools[0].functionDeclarations.some(t=>t.name==='cooking_timer'));
+ f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ const call=async(id,args)=>{const n=f.socket.sent.length;f.socket.message({toolCall:{functionCalls:[{id,name:'cooking_timer',args}]}});await until(()=>f.socket.sent.length===n+1);return f.socket.sent.at(-1).toolResponse.functionResponses[0].response;};
+ assert.ok((await call('no',{action:'start',seconds:300})).error);
+ f.socket.message({serverContent:{inputTranscription:{text:'5分タイマーをお願いします',finished:true}}});
+ assert.ok((await call('wrong',{action:'start',seconds:30})).error);
+ assert.equal((await call('yes',{action:'start',seconds:300})).result.remainingSeconds,300);
+ assert.ok((await call('duplicate',{action:'start',seconds:300})).error);
+ f.socket.message({serverContent:{turnComplete:true}});
+ f.socket.message({serverContent:{inputTranscription:{text:'タイマーを停止してください'},turnComplete:true}});
+ await until(()=>events.includes('cancelled'));
+ f.socket.message({serverContent:{inputTranscription:{text:'10秒タイマーお願いします'},turnComplete:true}});
+ await until(()=>events.filter(x=>x==='started').length===2);
+ f.controller.abort();await running;
+ assert.equal(timer.call({action:'status'}).state,'running','closing voice must not cancel timer');timer.close();
+});

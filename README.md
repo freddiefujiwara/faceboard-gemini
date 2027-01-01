@@ -207,3 +207,15 @@ not Google's live service. Live availability and event ordering on a real
 device still need verification.
 One approval allows only one job.
 When a user requests a Faceboard display, the Live transport keeps the grounded search result tab available, shows the actual spoken answer if no display tool succeeded, and focuses the Faceboard tab. Explicit tab-switch requests also have a local fallback when the model omits its function call. Display diagnostics contain fixed outcome codes only, never transcripts or URLs.
+
+### On-device cooking timer (Bidi Live)
+
+Say "5分タイマーお願いします", "タイマーの残りは？", or "タイマーを停止してください".
+One timer can run at a time (1 second to 60 minutes). The local monotonic
+timer continues after the voice call closes; it displays an elapsed caption
+and plays a fixed alert sound from the device. It does not replace the recipe
+board. The timer is in memory and does not survive a provider restart.
+If native Gemini omits a timer tool call, an explicit matching transcript
+can initiate the local timer at turn completion. Ambiguous, negative or
+unmatched requests cannot set a duration. The opt-in Interactions transport
+does not advertise this timer yet.
