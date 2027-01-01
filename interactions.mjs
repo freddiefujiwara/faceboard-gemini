@@ -3,7 +3,7 @@
 import WebSocket from 'ws';
 import {model,setupMessage,toolResponse,media,audible,caption,validateAPIKey} from './live.mjs';
 import {speakingAvatarBoard} from 'faceboard-ui';
-import {openURL,isOpenRequest} from './browser.mjs';
+import {openURL,isOpenRequest,focusBrowserTab,isFocusRequest} from './browser.mjs';
 import {capabilityClient,permitLocalRequest} from './capabilities.mjs';
 import {approvedDevIntent} from './dev-jobs.mjs';
 import {createInteractionsGate} from './interactions-gate.mjs';
@@ -35,7 +35,7 @@ export function interactionsUsage(event){
 }
 export async function runInteractionsCall({key,client,audio=media(),connect=connectWS,signal,
  setupMs=15000,idleMs=45000,maxMs=10*60*1000,closeMs=1200,now=Date.now,reportUsage=()=>{},
- search=false,open=openURL,capabilities={},local=capabilityClient(),approvedWaitMs=3000,
+ search=false,open=openURL,focus=focusBrowserTab,capabilities={},local=capabilityClient(),approvedWaitMs=3000,
  reportApprovedGate=()=>{},reportApprovedWire=()=>{}}){
  // Validate without printing the key; never put it in the Interactions URL.
  validateAPIKey(key);
@@ -165,12 +165,15 @@ export async function runInteractionsCall({key,client,audio=media(),connect=conn
        const call={id:event.call_id,name:event.name,args:event.arguments};
        try{
          if(recordSignal.aborted)return;
-         const response=await toolResponse([call],client.tool,{open,signal:requestSignal,capabilities,search:false,local,reportApprovedGate,
+         const response=await toolResponse([call],client.tool,{open,focus,signal:requestSignal,capabilities,search:false,local,reportApprovedGate,
            approvedSignal:()=>requestSignal,approvedCancelled:()=>recordSignal.aborted,
            permitLocal:async(name,args)=>{
              if(name==='submit_approved_dev_job')return approvedEnabled&&await gate.permit(record,args);
              const text=await gate.text(record);
              return text!==null&&!requestSignal.aborted&&permitLocalRequest(name,args,text)&&gate.claim(record);
+           },permitFocus:async(target)=>{
+             const text=await gate.text(record);
+             return text!==null&&!requestSignal.aborted&&isFocusRequest(text,target)&&gate.claim(record);
            },permitOpen:async()=>{
              const text=await gate.text(record);
              return text!==null&&!requestSignal.aborted&&isOpenRequest(text)&&gate.claim(record);

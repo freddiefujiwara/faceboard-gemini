@@ -29,13 +29,16 @@ test('official wire data, restricted display tools and compact captions',async()
   const setup=setupMessage().setup;
   assert.equal(setup.model,'models/gemini-live-1');
   assert.deepEqual(setup.generationConfig.responseModalities,['AUDIO']);
-  assert.equal(setup.tools[0].functionDeclarations.length,7);
+  assert.equal(setup.tools[0].functionDeclarations.length,8);
   assert.ok(setup.tools[0].functionDeclarations.every(x=>x.parametersJsonSchema.type==='object'));
   assert.deepEqual(setup.inputAudioTranscription,{languageCodes:['ja']});
   const grounded=setupMessage({search:true}).setup.tools;
   assert.deepEqual(grounded[0],{googleSearch:{}});
-  assert.equal(grounded[1].functionDeclarations.length,7);
+  assert.equal(grounded[1].functionDeclarations.length,8);
   assert.ok(grounded[1].functionDeclarations.some(x=>x.name==='open_url'));
+  assert.deepEqual(grounded[1].functionDeclarations.find(x=>x.name==='focus_browser_tab').parametersJsonSchema.properties.target.enum,['home','external']);
+  assert.match(setup.systemInstruction.parts[0].text,/ingredient quantities|ingredient quantities|quantities list/);
+  assert.match(setup.systemInstruction.parts[0].text,/heat, time, and how to check doneness/);
 
   assert.equal(caption('前。\n次です。'),'次です。');
   assert.equal(caption('\u0000'),'');
@@ -500,5 +503,23 @@ test('approved deadline starts at wire arrival, not when earlier serial tool ope
  await until(()=>f.socket.sent.length===2);
  assert.deepEqual(calls,[]);assert.ok(f.socket.sent.at(-1).toolResponse.functionResponses[1].response.error);
  assert.deepEqual(wire,['tool_call','input_finished_true','timeout']);
+ f.controller.abort();await running;
+});
+
+test('Bidi voice tab focus works with Search and only one explicit same-turn destination',async()=>{
+ const f=fixture(),focused=[];const running=f.start({search:true,openWaitMs:5,focus:async target=>{focused.push(target);return {ok:true,focused:target};}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ const call=async(id,args)=>{const n=f.socket.sent.length;f.socket.message({toolCall:{functionCalls:[{id,name:'focus_browser_tab',args}]}});await until(()=>f.socket.sent.length===n+1);return f.socket.sent.at(-1).toolResponse.functionResponses[0].response;};
+ assert.match((await call('unrequested',{target:'home'})).error,/direct user request/);
+ f.socket.message({serverContent:{inputTranscription:{text:'Faceboardに戻ってください',finished:true}}});
+ assert.match((await call('invalid',{target:'elsewhere'})).error,/direct user request/);
+ assert.match((await call('wrong',{target:'external'})).error,/direct user request/);
+ assert.match((await call('extra',{target:'home',url:'https://example.com'})).error,/direct user request/);
+ assert.deepEqual(await call('home',{target:'home'}),{result:{ok:true,focused:'home'}});
+ assert.match((await call('repeat',{target:'home'})).error,/direct user request/);
+ f.socket.message({serverContent:{turnComplete:true}});
+ f.socket.message({serverContent:{inputTranscription:{text:'検索結果のタブに切り替えて',finished:true}}});
+ assert.deepEqual(await call('external',{target:'external'}),{result:{ok:true,focused:'external'}});
+ assert.deepEqual(focused,['home','external']);
  f.controller.abort();await running;
 });
