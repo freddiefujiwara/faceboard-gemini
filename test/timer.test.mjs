@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {timerIntent,timerMatches,createDeviceTimer,alarmPCM,playTimerAlarm} from '../timer.mjs';
+import {timerIntent,timerMatches,timerClarificationRequested,timerConfirmationIntent,mergeTimerTranscript,createDeviceTimer,alarmPCM,playTimerAlarm} from '../timer.mjs';
 test('Japanese explicit timer requests, exact durations, status and cancel',()=>{
  for(const [text,seconds] of [['5分タイマーをお願いします',300],['タイマーを５分設定してください',300],['十秒タイマー開始',10],['三分二十秒タイマーにして',200],['タイマー1分30秒',90],['30秒計ってください',30],['タイマー60分',3600],['タイマー5分に設定できますか',300],['10秒経ったら教えて',10],['タイマ10秒',10]]){
    assert.deepEqual(timerIntent(text),{action:'start',seconds},text);
@@ -56,4 +56,19 @@ test('natural spoken Japanese timer commands keep an exact duration and reject a
  assert.deepEqual(timerIntent('タイマーの残り時間を教えてください'),{action:'status'});
  assert.deepEqual(timerIntent('タイマーをキャンセルしてもらえますか'),{action:'cancel'});
  assert.equal(timerMatches({action:'start',seconds:5},timerIntent('タイマー5分お願いしますね')),false);
+});
+
+test('timer follow-up requires an actual explicit start request and exact re-stated duration',()=>{
+ for(const spoken of ['タイマーをセットしてください','タイマーお願いします','タイマーを約5分でお願いします','5分ぐらいのタイマーをお願いします'])assert.equal(timerClarificationRequested(spoken),true,spoken);
+ for(const spoken of ['タイマーは必要ですか','タイマーをセットしないで','弱火で7分','レシピにタイマーを設定と書いてある','タイマーを5分設定して'])assert.equal(timerClarificationRequested(spoken),false,spoken);
+ for(const [spoken,seconds] of [['10秒でお願いします',10],['はい、三分でお願いします',180],['一分30秒お願いします',90]])assert.deepEqual(timerConfirmationIntent(spoken),{action:'start',seconds},spoken);
+ for(const spoken of ['はい','7分','約5分でお願いします','10秒でお願いします、では弱火で7分','タイマーを設定しないで','1.5分でお願いします'])assert.equal(timerConfirmationIntent(spoken),null,spoken);
+});
+test('timer transcription tolerates cumulative whitespace revisions but never joins ambiguous digits',()=>{
+ assert.equal(mergeTimerTranscript('10秒','10 秒タイマーをセットしてください',true),'10 秒タイマーをセットしてください');
+ assert.equal(mergeTimerTranscript('10秒','タイマーをセットしてください',true),'10秒 タイマーをセットしてください');
+ assert.equal(mergeTimerTranscript('10秒タイマー','10秒',true),null);
+ assert.equal(mergeTimerTranscript('1 5分','15分タイマー',true),null);
+ assert.equal(timerIntent(mergeTimerTranscript('1','5分タイマーをお願いします',true)),null);
+ assert.deepEqual(timerIntent(mergeTimerTranscript('三分','タイマーを入れて',true)),{action:'start',seconds:180});
 });

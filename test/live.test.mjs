@@ -602,7 +602,7 @@ test('grounded fallback uses actual text and explicitly directs longer answers t
 test('real timer authorization and fallback across Gemini turns',async()=>{
  const {createDeviceTimer}=await import('../timer.mjs');
  const f=fixture();const events=[];const timer=createDeviceTimer({report:code=>events.push(code)});
- const running=f.start({timer,localWaitMs:5});
+ const running=f.start({timer,localWaitMs:5,timerWaitMs:5});
  f.socket.open();assert.ok(f.socket.sent[0].setup.tools[0].functionDeclarations.some(t=>t.name==='cooking_timer'));
  f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
  const call=async(id,args)=>{const n=f.socket.sent.length;f.socket.message({toolCall:{functionCalls:[{id,name:'cooking_timer',args}]}});await until(()=>f.socket.sent.length===n+1);return f.socket.sent.at(-1).toolResponse.functionResponses[0].response;};
@@ -624,7 +624,7 @@ test('Live finalized speech starts timer locally before answer, later model call
  const {createDeviceTimer}=await import('../timer.mjs');
  const f=fixture(),events=[],diagnostics=[];
  const timer=createDeviceTimer({report:code=>events.push(code)});
- const running=f.start({timer,reportDisplay:code=>diagnostics.push(code),localWaitMs:5});
+ const running=f.start({timer,reportDisplay:code=>diagnostics.push(code),localWaitMs:5,timerWaitMs:5});
  f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
  f.socket.message({voiceActivity:{type:'ACTIVITY_START',audioOffset:'0.100s'}});
  f.socket.message({voiceActivity:{type:'ACTIVITY_END',audioOffset:'1.000s'}});
