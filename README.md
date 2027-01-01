@@ -198,3 +198,4 @@ and [pricing](https://aistudio.google.com/docs/pricing#gemini-live-1). The
 endpoint is in beta. The loopback integration tests use a synthetic peer,
 not Google's live service. Live availability and event ordering on a real
 device still need verification.
+One approval allows only one job.
