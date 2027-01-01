@@ -19,18 +19,39 @@ function quantity(text){
  return text.length===1?digits.indexOf(text):NaN;
 }
 // The transcript, not model-generated arguments, supplies the scope.
+// Accept clear conversational requests, including polite speech and "分間".
+// Do not use a substring match: an unrelated cooking duration, quoted example,
+// correction, question about the recipe, or a model-only guess cannot start it.
+const timerName='(?:キッチン)?(?:タイマー?|timer)';
+const number='(?:[0-9]{1,4}|[〇一二三四五六七八九十]{1,3})';
+const duration='(?:'+number+'分(?:間)?(?:と?'+number+'秒(?:間)?)?|'+number+'秒(?:間)?)';
+const polite='(?:ください|下さい|くださいませんか|くれる|くれますか|くれませんか|ちょうだい|ほしい|欲しい|もらえる|もらえますか|もらえませんか|もらって(?:も)?(?:いい|よい|よろしい)(?:ですか)?|いただけますか|いただけませんか|いただいて(?:も)?(?:いい|よい|よろしい)ですか)?';
+const please='お願い(?:します|できますか|して(?:も)?(?:いい|よい|よろしい)ですか|して'+polite+')?';
+const command='(?:(?:設定|セット|開始|スタート)(?:して'+polite+'|できますか|を?'+please+')?|(?:かけて|掛けて|計って|測って|はかって|にして|始めて)'+polite+'|'+please+')';
+const exact=pattern=>new RegExp('^(?:'+pattern+')(?:ね)?$','iu');
+const startPatterns=[
+ exact(timerName+'(?:を|は)?'+duration+'(?:(?:に|で|を)?'+command+'|で)?'),
+ exact(duration+'(?:の|で)?'+timerName+'(?:を?'+command+')?'),
+ exact(timerName+'(?:を|は)?'+command+duration+'(?:で|です|でお願い(?:します)?)?'),
+ exact(duration+'(?:間|を)?(?:計って|測って|はかって)'+polite),
+ exact(duration+'(?:経ったら|たったら|経過したら|過ぎたら|後(?:に|で)?|あと(?:に|で)?)(?:教えて|知らせて|声をかけて|声かけて|アラームを鳴らして)'+polite),
+];
+const cancelPattern=exact(timerName+'(?:を|は)?(?:(?:止めて|取り消して)'+polite+'|(?:停止|ストップ|取消|キャンセル|解除|リセット)(?:して'+polite+'|を?'+please+')?)');
+const remaining='(?:残り(?:時間)?(?:は|を)?(?:あと)?|あと)';
+const statusPattern=exact(timerName+'(?:の|は|が|を)?(?:'+remaining+'(?:何(?:分|秒)(?:ですか)?|教えて'+polite+'|確認(?:して'+polite+')?)?|何(?:分|秒)経(?:った|ちましたか)|動いて(?:いる|る|いますか)|鳴った(?:の|んですか)?|状態(?:を)?(?:教えて'+polite+'|確認(?:して'+polite+')?)?|確認(?:して'+polite+')?)');
 export function timerIntent(value){
  if(typeof value!=='string')return null;
- const text=value.normalize('NFKC').replace(/[\s、。！？!?]/gu,'');
- if(!text||/(?:しない|できません|できない|できなかった|ほしくない|欲しくない|止めない|キャンセルしない|なくて|いらない|不要|なし|ではなく|じゃなく|できるの|どうやって|例えば|という例|と言って|と言われ|って言った|don't|do not)/iu.test(text))return null;
- const named=/(?:タイマー?|timer)/iu.test(text);
- if(named&&/(?:止めて|止める|停止|取消|取り消|キャンセル|解除|リセット)/u.test(text))return {action:'cancel'};
- if(named&&/(?:残り|あと何|何分経|何秒経|動いて|動いてる|鳴った|状態|確認)/u.test(text))return {action:'status'};
- if(!named&&!/(?:計って|測って|はかって|経ったら教えて|たったら教えて|後に教えて|後で教えて|したら教えて)/u.test(text))return null;
+ const normalized=value.normalize('NFKC').replace(/零/gu,'〇');
+ // Joining two number fragments (e.g. "1、5分") would silently change
+ // the requested duration. Only remove separators after checking this.
+ if(/[0-9〇一二三四五六七八九十][\s、。,.]+[0-9〇一二三四五六七八九十]/u.test(normalized))return null;
+ const text=normalized.replace(/[\s、。！？!?,]/gu,'').replace(/^(?:(?:それじゃあ|それじゃ|それでは|はい|ええ|うん|じゃあ|じゃ|では|えっと|えーと|あの|すみません|今から|それから|続いて|次に|まず))+/u,'');
+ if(!text||/(?:しない|できません|できない|できなかった|ほしくない|欲しくない|止めない|キャンセルしない|なくて|いらない|不要|なし|ではなく|じゃなく|できるの|どうやって|例えば|という例|と言って|と言われ|って言った|もし|don't|do not)/iu.test(text))return null;
+ if(cancelPattern.test(text))return {action:'cancel'};
+ if(statusPattern.test(text))return {action:'status'};
+ if(!startPatterns.some(pattern=>pattern.test(text)))return null;
  const tokens=[...text.matchAll(/([0-9]{1,4}|[〇一二三四五六七八九十]{1,3})(分|秒)/gu)];
  if(!tokens.length||tokens.length>2||new Set(tokens.map(t=>t[2])).size!==tokens.length)return null;
- if(!/(?:設定|開始|セット|かけて|掛けて|お願い|計って|測って|はかって|経ったら教えて|たったら教えて|後に教えて|後で教えて|したら教えて|スタート|タイマー?(?:を)?(?:[0-9〇一二三四五六七八九十]|$)|(?:分|秒)(?:の)?タイマー?)/u.test(text))return null;
- if(/(?:半|何分|何秒|何時|必要|どれくらい|どのくらい|(?:良い|いい|何時)ですか|でしょうか)/u.test(text))return null;
  const seconds=tokens.reduce((sum,t)=>sum+quantity(t[1])*(t[2]==='分'?60:1),0);
  return Number.isInteger(seconds)&&seconds>=1&&seconds<=3600?{action:'start',seconds}:null;
 }

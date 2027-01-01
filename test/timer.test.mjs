@@ -47,3 +47,13 @@ test('timer real timeout notifies without voice call and alarm uses fixed nonmus
  await playTimerAlarm({spawnImpl:fakeSpawn,signal:controller.signal});
  controller.abort();await assert.rejects(playTimerAlarm({spawnImpl:fakeSpawn,signal:controller.signal}),/cancelled/);
 });
+
+test('natural spoken Japanese timer commands keep an exact duration and reject ambiguous speech',()=>{
+ const accepted=[["はい、じゃあ、3分間のタイマーをセットしてもらっていいですか？",180],["5分でタイマーお願い",300],["タイマーを３分間でお願いします",180],["タイマーを5分で",300],["5分後に知らせてください",300],["一分と三十秒後に教えてもらえますか",90],["10秒間測ってください",10],["タイマーかけてください、5分です",300],["タイマー、5分お願いしていいですか",300],["5分タイマーをかけてくれますか",300],["3分間計っていただけますか",180],["５分後に声をかけて",300],["3分タイマーをセットしていただいてもよろしいですか",180],["タイマー5分お願いしますね",300],["タイマーを5分かけてほしい",300]];
+ for(const [spoken,seconds] of accepted)assert.deepEqual(timerIntent(spoken),{action:'start',seconds},spoken);
+ const refused=["1.5分タイマーお願いします","1、5分タイマーをお願いします","1 5分タイマーをお願いします","1時間30分タイマーをお願いします","タイマーを5分か10分でお願いします","タイマーを約5分セットして","タイマーをあと何分かければいいですか","タイマーを5分セットする方法は","「5分タイマーをお願いします」と言った","5分後に肉を返してください","3分後に焼くから教えて","レシピの5分というところは焼く時間です","タイマーを5分設定して後でキャンセル","タイマー 5分にするといいですか","タイマーを5分セットしないでください","5分と10秒のあと30秒","タイマーで5分焼けばいいですか","タイマーを5分使うかもしれません","タイマーを5分セットしないでください","タイマーを止める方法を教えてください","タイマーの残り時間が知りたくないです"];
+ for(const spoken of refused)assert.equal(timerIntent(spoken),null,spoken);
+ assert.deepEqual(timerIntent('タイマーの残り時間を教えてください'),{action:'status'});
+ assert.deepEqual(timerIntent('タイマーをキャンセルしてもらえますか'),{action:'cancel'});
+ assert.equal(timerMatches({action:'start',seconds:5},timerIntent('タイマー5分お願いしますね')),false);
+});
