@@ -598,3 +598,37 @@ test('Live finalized speech starts timer locally before answer, later model call
  assert.equal(events.filter(x=>x==='started').length,1);
  f.controller.abort();await running;timer.close();
 });
+
+test('echo-cancelled media routes microphone and speaker to the private pair',async()=>{
+ const children=[];let released=0;
+ const spawnImpl=(cmd,args)=>{const c=new EventEmitter();c.cmd=cmd;c.args=args;c.killed=false;c.kill=()=>{c.killed=true;};c.stdout=new EventEmitter();c.stdin=new EventEmitter();c.stdin.writableLength=0;c.stdin.write=()=>{};children.push(c);return c;};
+ const m=media({spawnImpl,echoCancellation:true,openEcho:async()=>({source:'echo-in',sink:'echo-out',close:async()=>released++})});
+ assert.equal(m.fullDuplex,false);assert.equal(await m.prepare(),true);assert.equal(m.fullDuplex,true);
+ m.start(()=>{},()=>{});m.play(loud,()=>{});
+ assert.equal(children[0].args[0],'--device=echo-in');assert.equal(children[1].args[0],'--device=echo-out');
+ m.flush();m.play(loud,()=>{});assert.equal(children[2].args[0],'--device=echo-out');
+ await m.close();assert.equal(released,1);assert.equal(m.fullDuplex,false);
+ const fallback=media({spawnImpl,echoCancellation:true,openEcho:async()=>{throw Error('unavailable');}});
+ assert.equal(await fallback.prepare(),false);assert.equal(fallback.fullDuplex,false);await fallback.close();
+});
+test('live speech can interrupt the assistant only with verified echo-cancelled audio',async()=>{
+ for(const fullDuplex of [true,false]){
+  const f=fixture();f.audio.fullDuplex=fullDuplex;f.audio.prepare=async()=>fullDuplex;
+  let now=1000;
+  const diagnostics=[];
+  const running=f.start({now:()=>now,reportDisplay:code=>diagnostics.push(code)});
+  f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+  // One second of playback is still pending.
+  const pcm=Buffer.alloc(48000,1);
+  f.socket.message({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:pcm.toString('base64')}}]}}});
+  await until(()=>f.events.some(e=>Array.isArray(e)&&e[0]==='play'));
+  const n=f.socket.sent.length;
+  f.audio.input(loud);
+  assert.equal(f.socket.sent.length,n+(fullDuplex?1:0));
+  if(fullDuplex)assert.deepEqual(f.socket.sent.at(-1),audioMessage(loud));
+  f.socket.message({serverContent:{interrupted:true}});await until(()=>f.events.includes('flush'));
+  const next=f.socket.sent.length;f.audio.input(loud);assert.equal(f.socket.sent.length,next+1);
+  assert.ok(diagnostics.includes(fullDuplex?'audio-full-duplex':'audio-half-duplex'));assert.equal(diagnostics.includes('audio-interrupted'),fullDuplex);
+  f.controller.abort();await running;
+ }
+});
