@@ -222,3 +222,10 @@ Fixed outcome codes distinguish missing input, intent mismatch, and successful t
 Ambiguous, negative or
 unmatched requests cannot set a duration. The opt-in Interactions transport
 does not advertise this timer yet.
+
+Bidi Live attempts a private per-call WebRTC echo-cancelled source and sink
+using the current PipeWire/PulseAudio physical pair. When both are available
+and the system audio defaults remain unchanged, speech is sent while Gemini
+is playing audio. The server's interruption event stops queued playback.
+The graph is removed on call close; missing echo cancellation falls back
+to the previous half-duplex behavior rather than looping speaker audio.
