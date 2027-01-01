@@ -523,3 +523,36 @@ test('Bidi voice tab focus works with Search and only one explicit same-turn des
  assert.deepEqual(focused,['home','external']);
  f.controller.abort();await running;
 });
+
+test('grounded recipe returns to Faceboard even without model display or focus calls',async()=>{
+ const f=fixture(),events=[];
+ f.client.showGrounded=async text=>events.push(['board',text]);
+ const running=f.start({search:true,searchDisplay:{show:async(text,html)=>events.push(['search',text,html])},focus:async target=>{events.push(['focus',target]);return {ok:true,focused:target};}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ const recipe='材料：鶏ひき肉300g、卵1個。厚さ1cm、弱火で5分、裏返して3分。';
+ const html='<div>検索候補</div>';
+ // Actual Live API can omit the finished flag.
+ f.socket.message({serverContent:{inputTranscription:{text:'のし鶏3人分を検索して画面に表示してください'}}});
+ f.socket.message({serverContent:{groundingMetadata:{searchEntryPoint:{renderedContent:html}},outputTranscription:{text:recipe},turnComplete:true}});
+ await until(()=>events.length===3);
+ assert.deepEqual(events,[['search',recipe,html],['board',recipe],['focus','home']]);
+ f.socket.message({serverContent:{inputTranscription:{text:'検索結果のタブに切り替えてください'},turnComplete:true}});
+ await until(()=>events.length===4);
+ f.socket.message({serverContent:{inputTranscription:{text:'Faceboardに戻ってください'},turnComplete:true}});
+ await until(()=>events.length===5);
+ assert.deepEqual(events.slice(3),[['focus','external'],['focus','home']]);
+ f.socket.message({serverContent:{inputTranscription:{text:'Faceboardに戻らないでください'},turnComplete:true}});
+ await tick();assert.equal(events.length,5);
+ f.controller.abort();await running;
+});
+test('grounded fallback uses actual text and explicitly directs longer answers to search tab',async()=>{
+ const {groundedAnswerBoard,requestsFaceboardDisplay}=await import('../live.mjs');
+ assert.ok(requestsFaceboardDisplay('のし鶏をFaceboardに詳しく表示してください'));
+ assert.ok(requestsFaceboardDisplay('レシピを画面に表示して'));
+ for(const text of ['音声だけで、画面に表示しないで','ブラウザに表示して','検索結果のタブを見せて','聞かせて'])assert.equal(requestsFaceboardDisplay(text),false);
+ const actual='鶏ひき肉300g。弱火で5分。';
+ const screen=groundedAnswerBoard(actual);
+ assert.equal(screen.board.objects.find(o=>o.id==='answer-0').text,actual);
+ assert.equal(groundedAnswerBoard('長'.repeat(900)).board.objects.at(-1).text,'続き・出典は検索結果のタブで確認');
+ assert.throws(()=>groundedAnswerBoard(' '),/Missing/);
+});
