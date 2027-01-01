@@ -1,6 +1,6 @@
 {
   "name": "faceboard-gemini",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Optional Gemini Live adapter for the local Faceboard HTTP API",
   "type": "module",
   "license": "MIT",
