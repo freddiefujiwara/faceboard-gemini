@@ -1,6 +1,6 @@
 {
   "name": "faceboard-gemini",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Optional Gemini Live adapter for the local Faceboard HTTP API",
   "type": "module",
   "license": "MIT",
@@ -15,6 +15,7 @@
   },
   "files": [
     "live.mjs",
+    "timer.mjs",
     "browser.mjs",
     "capabilities.mjs",
     "bin",
@@ -25,7 +26,7 @@
     "interactions-gate.mjs"
   ],
   "scripts": {
-    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=browser.mjs --test-coverage-include=capabilities.mjs --test-coverage-include=dev-jobs.mjs --test-coverage-include=interactions.mjs --test-coverage-include=interactions-gate.mjs test/*.test.mjs",
+    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=timer.mjs --test-coverage-include=browser.mjs --test-coverage-include=capabilities.mjs --test-coverage-include=dev-jobs.mjs --test-coverage-include=interactions.mjs --test-coverage-include=interactions-gate.mjs test/*.test.mjs",
     "test:integration": "bash integration/test.sh"
   },
   "dependencies": {

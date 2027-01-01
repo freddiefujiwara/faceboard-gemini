@@ -4,13 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import {runProvider,displayClient} from '../live.mjs';
 import {selectTransport} from '../interactions.mjs';
+import {createDeviceTimer,playTimerAlarm} from '../timer.mjs';
 import {browserAvailable,createSearchDisplay} from '../browser.mjs';
 
 const controller=new AbortController();
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>controller.abort());
 const root=process.env.XDG_CONFIG_HOME||path.join(os.homedir(),'.config');
 const filename=path.join(root,'faceboard','gemini-key.json');
-let searchDisplay;
+let searchDisplay,timer;
 try{
   const stat=fs.lstatSync(filename);
   if(!stat.isFile()||(stat.mode&0o077)!==0||stat.uid!==process.getuid())throw Error('Invalid key file');
@@ -19,10 +20,22 @@ try{
   // Setting the environment variable to 0 preserves voice-only mode.
   const {search,call}=selectTransport(process.env.FACEBOARD_GEMINI_TRANSPORT,browserAvailable()&&process.env.FACEBOARD_GEMINI_SEARCH!=='0');
   if(search)searchDisplay=createSearchDisplay();
-  await runProvider({key:apiKey,client:displayClient(),signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
+  const client=displayClient();
+  // The timer lives outside one voice session and never replaces the recipe board.
+  if(!call)timer=createDeviceTimer({
+    report:code=>console.info('gemini-timer '+code),
+    notify:async()=>{
+      if(controller.signal.aborted)return;
+      await client.patch({caption:'タイマー終了'}).catch(()=>{});
+      try{await playTimerAlarm({signal:controller.signal});console.info('gemini-timer alarm-ok');}
+      catch{console.info('gemini-timer alarm-failed');}
+    }
+  });
+  await runProvider({key:apiKey,client,timer,signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
 }catch{
   console.error('Faceboard Gemini needs a private API key file and a working local display.');
   process.exitCode=1;
 }
 
+timer?.close();
 await searchDisplay?.close().catch(()=>{});

@@ -77,3 +77,22 @@ test('grounded answer uses real Faceboard HTTP screen even with no model tool ca
  assert.deepEqual(focused,['home']);assert.equal(sources.length,1);
  controller.abort();await running;
 });
+
+test('voice timer outlives the call and posts real Faceboard elapsed notification',async t=>{
+ const {createDeviceTimer}=await import('../timer.mjs');
+ const app=createFaceboard();app.server.listen(0,'127.0.0.1');await once(app.server,'listening');t.after(()=>app.close());
+ const client=displayClient({port:app.server.address().port}),timer=createDeviceTimer({notify:()=>client.patch({caption:'タイマー終了'})});
+ t.after(()=>timer.close());
+ const controller=new AbortController(),peer=new Peer();
+ let recording=false;
+ const running=runCall({key:'fixture',client,timer,signal:controller.signal,connect:()=>peer,audio:{start(){recording=true;},play(){},flush(){},close(){}}});
+ t.after(async()=>{controller.abort();await running;});
+ peer.open();peer.message({setupComplete:{}});await until(()=>recording);
+ peer.message({serverContent:{inputTranscription:{text:'1秒タイマーお願いします',finished:true}}});
+ peer.message({toolCall:{functionCalls:[{id:'timer',name:'cooking_timer',args:{action:'start',seconds:1}}]}});
+ const reply=await until(()=>peer.sent.flatMap(m=>m.toolResponse?.functionResponses??[]).find(m=>m.id==='timer'));
+ assert.equal(reply.response.result.state,'running');assert.equal(reply.response.result.remainingSeconds,1);
+ controller.abort();await running;
+ await until(async()=>((await client.overlay()).caption==='タイマー終了'));
+ assert.equal(timer.call({action:'status'}).state,'elapsed');
+});
