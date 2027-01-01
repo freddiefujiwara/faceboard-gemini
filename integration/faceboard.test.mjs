@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
+import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 const {createFaceboard}=await import(pathToFileURL(process.env.FACEBOARD_INTEGRATION_SOURCE).href);
 import {displayClient,runCall,runProvider} from '../live.mjs';
 const until=async fn=>{for(let i=0;i<150;i++){const result=await fn();if(result)return result;await delay(10);}throw Error('Timeout');};
@@ -14,6 +17,14 @@ class Peer extends EventTarget{
   close(){this.readyState=3;this.dispatchEvent(new Event('close'));}
 }
 test('actual Faceboard API: microphone -> Gemini protocol -> caption/Board JSON -> stop',async t=>{
+  // Exercise actual execFile and the Faceboard HTTP API in this same peer
+  // session. The Surface focus helper itself is examined on real hardware.
+  const home=await mkdtemp(path.join(tmpdir(),'faceboard-focus-integration-'));
+  const previous=process.env.HOME;process.env.HOME=home;
+  const bin=path.join(home,'.local','bin'),record=path.join(home,'focus.txt');
+  await mkdir(bin,{recursive:true});
+  await writeFile(path.join(bin,'surface-web-focus'),'#!/bin/sh\nprintf "%s" "$1" > "'+record+'"\n',{mode:0o700});
+  t.after(async()=>{if(previous===undefined)delete process.env.HOME;else process.env.HOME=previous;await rm(home,{recursive:true,force:true});});
   const app=createFaceboard();app.server.listen(0,'127.0.0.1');await once(app.server,'listening');t.after(()=>app.close());
   const client=displayClient({port:app.server.address().port}),base='http://127.0.0.1:'+app.server.address().port;
   const controller=new AbortController(),peer=new Peer();
@@ -35,6 +46,13 @@ test('actual Faceboard API: microphone -> Gemini protocol -> caption/Board JSON 
   await until(()=>peer.sent.some(m=>m.toolResponse));
   assert.ok(peer.sent.find(m=>m.toolResponse).toolResponse.functionResponses[0].response.result.ok);
   const snapshot=await (await fetch(base+'/state')).json();assert.equal(snapshot.screen.layout,'content');assert.ok(snapshot.screen.board);
+  peer.message({serverContent:{inputTranscription:{text:'Faceboardに戻ってください',finished:true}}});
+  peer.message({toolCall:{functionCalls:[{id:'focus',name:'focus_browser_tab',args:{target:'home'}}]}});
+  const focusReply=await until(()=>peer.sent.flatMap(m=>m.toolResponse?.functionResponses??[]).find(m=>m.id==='focus'));
+  assert.deepEqual(focusReply.response,{result:{ok:true,focused:'home'}});
+  assert.equal(await readFile(record,'utf8'),'home');
+  // Returning to an existing tab must not replace the board already rendered.
+  assert.deepEqual((await (await fetch(base+'/state')).json()).screen.board,snapshot.screen.board);
   const calling=await until(async()=>{const o=await client.overlay();return o.buttons.some(b=>b.label==='×'&&b.enabled)&&o;});
   await press(calling);await until(()=>finished);assert.equal(peer.readyState,3);
   await until(async()=>(await client.overlay()).buttons.some(b=>b.icon==='microphone'&&b.enabled));

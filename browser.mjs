@@ -1,5 +1,5 @@
-// The only browser capability in this adapter is the reviewed Surface Setup
-// URL opener. No shell command, file URL, credential, page extraction or
+// Browser capabilities use the reviewed Surface Setup URL opener and
+// fixed tab focus helper. No shell command, file URL, credential, page extraction or
 // arbitrary executable is supplied by Gemini.
 import {accessSync,constants} from 'node:fs';
 import {execFile} from 'node:child_process';
@@ -34,6 +34,27 @@ export async function openURL(value,{execImpl=execute,signal}={}){
   try{await execImpl(helper(),[url],{timeout:60000,maxBuffer:65536,windowsHide:true,...(signal?{signal}:{})});}
   catch{throw Error('Browser could not confirm opening the page');}
   return {ok:true,opened:true};
+}
+// A tab switch is a reversible, device-local action. No arbitrary tab ID,
+// address, command or user-supplied executable may reach the helper.
+export function isFocusRequest(text,target){
+  if(typeof text!=='string'||!text||!['home','external'].includes(target))return false;
+  const value=text.normalize('NFKC').replace(/(?:Faceboard|フェイスボード|フェースボード|検索結果(?:の)?(?:画面|タブ)?|ブラウザ(?:の)?(?:画面|タブ)?)から/giu,'');
+  if(/(?:戻さない|戻らない|戻らなく|切り替えない|切り替えなく|表示しない|見せない|移動しない|不要|(?:don't|do not|never)\s+(?:focus|switch|return|show))/iu.test(value))return false;
+  const action=/(?:戻って|戻して|戻す|戻りたい|切り替えて|切り替える|切り替えたい|切替|見せて|表示して|前面|フォーカス|\b(?:focus|switch|return|show)\b)/iu;
+  const home=/(?:Faceboard|フェイスボード|フェースボード|レシピ(?:の)?画面|元の画面|メイン画面)/iu;
+  const external=/(?:検索(?:結果)?(?:の)?(?:画面|タブ|ページ)?|ブラウザ|外部(?:の)?(?:画面|タブ|ページ)|search|browser|external)/iu;
+  if(!action.test(value))return false;
+  // If a user names both destinations, use the clearly requested destination
+  // only. For ambiguous requests let the user clarify instead of guessing.
+  if(home.test(value)&&external.test(value))return false;
+  return (target==='home'?home:external).test(value);
+}
+export async function focusBrowserTab(target,{execImpl=execute,signal}={}){
+  if(!['home','external'].includes(target))throw Error('Invalid browser focus target');
+  try{await execImpl(path.join(homedir(),'.local','bin','surface-web-focus'),[target],{timeout:5000,maxBuffer:65536,windowsHide:true,...(signal?{signal}:{})});}
+  catch{throw Error('Browser could not confirm tab focus');}
+  return {ok:true,focused:target};
 }
 const escape=text=>String(text).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function searchSuggestions(metadata){

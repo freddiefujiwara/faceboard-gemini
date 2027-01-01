@@ -49,6 +49,13 @@ the existing reviewed Surface browser opener, with a single validated
 HTTP/HTTPS URL argument. It does not execute arbitrary commands, read
 the opened page, click a link, or send a secret. An input audio
 transcription is used only in memory to check that you asked to open a page.
+With the reviewed Surface focus helper installed, say
+「Faceboardに戻って」 or 「検索結果のタブに切り替えて」 to focus an
+existing tab. The adapter does not open or reload that tab, or run an
+arbitrary command. The displayed Google Search suggestions are preserved.
+If you ask for a recipe, the board is instructed to show servings,
+ingredient quantities, individual steps and cooking times instead of
+only a short summary. Voice guidance stays concise and step-by-step.
 
 Your Gemini project's Google Search quota and billing apply. Search
 may require a paid plan depending on your account and Google limits.

@@ -130,3 +130,14 @@ test('playback pause is flushed once, new input resumes, invalid/repeated creati
  const bad=fixture(),b=bad.start();bad.socket.open();bad.socket.message(event('interaction.created'));
  await assert.rejects(b,/failed/);
 });
+
+test('Interactions permits explicit finalized browser tab focus without opening a URL',async()=>{
+ const f=fixture(),focused=[];const running=f.start({focus:async target=>{focused.push(target);return {ok:true,focused:target};}});await f.ready();
+ f.type('u','Faceboardに戻ってください');f.call('focus','focus_browser_tab',{target:'home'});
+ await until(()=>focused.length===1);
+ assert.deepEqual(focused,['home']);assert.deepEqual(f.opens,[]);
+ f.socket.message(event('interaction.status_update',{status:'idle'}));
+ f.type('u2','Faceboardに戻らないでください');f.call('negative','focus_browser_tab',{target:'home'});
+ await until(()=>f.socket.sent.some(x=>x.call_id==='negative'));assert.equal(f.socket.sent.find(x=>x.call_id==='negative').is_error,true);assert.deepEqual(focused,['home']);
+ await f.finish(running);
+});

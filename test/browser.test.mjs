@@ -4,7 +4,7 @@ import path from 'node:path';
 import {homedir,tmpdir} from 'node:os';
 import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
-import {webURL,isOpenRequest,openURL,searchSuggestions,resultPage,createSearchDisplay} from '../browser.mjs';
+import {webURL,isOpenRequest,openURL,isFocusRequest,focusBrowserTab,searchSuggestions,resultPage,createSearchDisplay} from '../browser.mjs';
 const widget='<style>.q{color:#111}</style><div class="q"><a href="https://www.google.com/search?q=weather">天気</a></div>';
 test('fixed browser opener: one normalized URL, no shell or alternate scheme',async()=>{
   const inputs=[];
@@ -60,4 +60,43 @@ test('actual execFile launches only the installed helper, without interpreting s
   assert.deepEqual(JSON.parse(await readFile(record,'utf8')),[value]);
   await assert.rejects(openURL('file:///etc/passwd'));
   assert.deepEqual(JSON.parse(await readFile(record,'utf8')),[value]);
+});
+
+test('browser focus uses only the reviewed helper and exact local target',async()=>{
+  const seen=[];
+  const execImpl=async(...args)=>seen.push(args);
+  assert.deepEqual(await focusBrowserTab('home',{execImpl}),{ok:true,focused:'home'});
+  assert.deepEqual(await focusBrowserTab('external',{execImpl}),{ok:true,focused:'external'});
+  assert.deepEqual(seen.map(x=>x.slice(0,2)),[
+    [path.join(homedir(),'.local','bin','surface-web-focus'),['home']],
+    [path.join(homedir(),'.local','bin','surface-web-focus'),['external']]
+  ]);
+  for(const target of [null,'','home;whoami','https://example.com','HOME'])await assert.rejects(focusBrowserTab(target,{execImpl}),/Invalid browser focus target/);
+  assert.equal(seen.length,2);
+  await assert.rejects(focusBrowserTab('home',{execImpl:async()=>{throw Error('sensitive');}}),/Browser could not confirm tab focus/);
+});
+test('tab focus requires explicit destination and rejects negative or ambiguous speech',()=>{
+  for(const text of ['Faceboardに戻ってください','フェイスボードを前面に','検索結果からFaceboardに戻って','元の画面に切り替えて']){
+    assert.equal(isFocusRequest(text,'home'),true,text);
+    assert.equal(isFocusRequest(text,'external'),false,text);
+  }
+  for(const text of ['検索結果のタブに戻して','Faceboardからブラウザの画面に切り替えて','ブラウザを前面にして']){
+    assert.equal(isFocusRequest(text,'external'),true,text);
+    assert.equal(isFocusRequest(text,'home'),false,text);
+  }
+  for(const text of [null,'','今日は？','Faceboardに戻さないで','ブラウザに切り替えないで','そのタブに戻って','Faceboardとブラウザの画面を見せて','検索結果を表示しないで']){
+    assert.equal(isFocusRequest(text,'home'),false,text);
+    assert.equal(isFocusRequest(text,'external'),false,text);
+  }
+  assert.equal(isFocusRequest('Faceboardに戻って','unknown'),false);
+});
+test('actual execFile invokes the installed focus helper without a shell',async t=>{
+ const home=await mkdtemp(path.join(tmpdir(),'faceboard-gemini-focus-'));
+ const previous=process.env.HOME;process.env.HOME=home;
+ t.after(async()=>{if(previous===undefined)delete process.env.HOME;else process.env.HOME=previous;await rm(home,{recursive:true,force:true});});
+ const dir=path.join(home,'.local','bin');await mkdir(dir,{recursive:true});
+ const helper=path.join(dir,'surface-web-focus'),record=path.join(home,'argv.json');
+ await writeFile(helper,'#!/usr/bin/env node\nimport fs from "node:fs";fs.writeFileSync('+JSON.stringify(record)+',JSON.stringify(process.argv.slice(2)));\n',{mode:0o700});
+ await focusBrowserTab('home');assert.deepEqual(JSON.parse(await readFile(record,'utf8')),['home']);
+ await focusBrowserTab('external');assert.deepEqual(JSON.parse(await readFile(record,'utf8')),['external']);
 });
