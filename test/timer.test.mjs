@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {timerIntent,timerMatches,createDeviceTimer,alarmPCM,playTimerAlarm} from '../timer.mjs';
 test('Japanese explicit timer requests, exact durations, status and cancel',()=>{
- for(const [text,seconds] of [['5分タイマーをお願いします',300],['タイマーを５分設定してください',300],['十秒タイマー開始',10],['三分二十秒タイマーにして',200],['タイマー1分30秒',90],['30秒計ってください',30],['タイマー60分',3600]]){
+ for(const [text,seconds] of [['5分タイマーをお願いします',300],['タイマーを５分設定してください',300],['十秒タイマー開始',10],['三分二十秒タイマーにして',200],['タイマー1分30秒',90],['30秒計ってください',30],['タイマー60分',3600],['タイマー5分に設定できますか',300],['10秒経ったら教えて',10],['タイマ10秒',10]]){
    assert.deepEqual(timerIntent(text),{action:'start',seconds},text);
  }
  assert.deepEqual(timerIntent('タイマーの残りは何分？'),{action:'status'});
  assert.deepEqual(timerIntent('タイマーをキャンセルしてください'),{action:'cancel'});
- for(const text of ['弱火で5分焼くんですか','タイマー5分は必要ですか','タイマーは設定しないで','タイマー5分半','5分タイマーではなく3分','タイマー0秒','タイマー61分','タイマー5分10分','タイマーを止めないで','タイマー5分と30秒と10秒','明日料理します','音声を聞いてください','タイマー5分という例','タイマー5分に設定できますか',null])assert.equal(timerIntent(text),null,text);
+ for(const text of ['弱火で5分焼くんですか','タイマー5分は必要ですか','タイマーは設定しないで','タイマー5分半','5分タイマーではなく3分','タイマー0秒','タイマー61分','タイマー5分10分','タイマーを止めないで','タイマー5分と30秒と10秒','明日料理します','音声を聞いてください','タイマー5分という例','タイマーを設定できますか','10秒タイマー設定できません',null])assert.equal(timerIntent(text),null,text);
  assert.ok(timerMatches({action:'start',seconds:300},{action:'start',seconds:300}));
  assert.equal(timerMatches({action:'start',seconds:500},{action:'start',seconds:300}),false);
  assert.equal(timerMatches({action:'cancel',seconds:0},{action:'cancel'}),false);

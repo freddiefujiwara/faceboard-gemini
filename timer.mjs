@@ -3,7 +3,7 @@
 import {spawn} from 'node:child_process';
 
 export const timerDeclaration={name:'cooking_timer',behavior:'BLOCKING',
- description:'Only when the current user explicitly asks for a timer, use start with the requested exact seconds, status for remaining time, or cancel. A successful result is authoritative. Never claim the timer is running or elapsed without checking this tool. There is one timer at a time; let it finish or cancel before starting another.',
+ description:'タイマー操作。明示された時間でタイマーを開始・確認・停止します。 For example, 10秒タイマーをお願いします -> start, seconds:10. Only when the current user explicitly asks for a timer, use start with the requested exact seconds, status for remaining time, or cancel. A successful result is authoritative. Never claim the timer is running or elapsed without checking this tool. There is one timer at a time; let it finish or cancel before starting another.',
  parametersJsonSchema:{type:'object',properties:{action:{type:'string',enum:['start','status','cancel']},seconds:{type:'integer',minimum:1,maximum:3600}},required:['action'],additionalProperties:false}};
 
 const digits='〇一二三四五六七八九';
@@ -22,15 +22,15 @@ function quantity(text){
 export function timerIntent(value){
  if(typeof value!=='string')return null;
  const text=value.normalize('NFKC').replace(/[\s、。！？!?]/gu,'');
- if(!text||/(?:しない|ほしくない|欲しくない|止めない|キャンセルしない|なくて|いらない|不要|なし|ではなく|じゃなく|設定でき|設定できます|できるの|どうやって|例えば|という例|と言って|と言われ|って言った|don't|do not)/iu.test(text))return null;
- const named=/(?:タイマー|timer)/iu.test(text);
+ if(!text||/(?:しない|できません|できない|できなかった|ほしくない|欲しくない|止めない|キャンセルしない|なくて|いらない|不要|なし|ではなく|じゃなく|できるの|どうやって|例えば|という例|と言って|と言われ|って言った|don't|do not)/iu.test(text))return null;
+ const named=/(?:タイマー?|timer)/iu.test(text);
  if(named&&/(?:止めて|止める|停止|取消|取り消|キャンセル|解除|リセット)/u.test(text))return {action:'cancel'};
  if(named&&/(?:残り|あと何|何分経|何秒経|動いて|動いてる|鳴った|状態|確認)/u.test(text))return {action:'status'};
- if(!named&&!/(?:計って|測って|はかって)/u.test(text))return null;
+ if(!named&&!/(?:計って|測って|はかって|経ったら教えて|たったら教えて|後に教えて|後で教えて|したら教えて)/u.test(text))return null;
  const tokens=[...text.matchAll(/([0-9]{1,4}|[〇一二三四五六七八九十]{1,3})(分|秒)/gu)];
  if(!tokens.length||tokens.length>2||new Set(tokens.map(t=>t[2])).size!==tokens.length)return null;
- if(!/(?:設定|開始|セット|かけて|掛けて|お願い|計って|測って|はかって|スタート|タイマー(?:を)?(?:[0-9〇一二三四五六七八九十]|$)|(?:分|秒)(?:の)?タイマー)/u.test(text))return null;
- if(/(?:半|何分|何秒|何時|必要|どれくらい|どのくらい|ですか|でしょうか)/u.test(text))return null;
+ if(!/(?:設定|開始|セット|かけて|掛けて|お願い|計って|測って|はかって|経ったら教えて|たったら教えて|後に教えて|後で教えて|したら教えて|スタート|タイマー?(?:を)?(?:[0-9〇一二三四五六七八九十]|$)|(?:分|秒)(?:の)?タイマー?)/u.test(text))return null;
+ if(/(?:半|何分|何秒|何時|必要|どれくらい|どのくらい|(?:良い|いい|何時)ですか|でしょうか)/u.test(text))return null;
  const seconds=tokens.reduce((sum,t)=>sum+quantity(t[1])*(t[2]==='分'?60:1),0);
  return Number.isInteger(seconds)&&seconds>=1&&seconds<=3600?{action:'start',seconds}:null;
 }

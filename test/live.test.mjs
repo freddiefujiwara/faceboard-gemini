@@ -576,3 +576,25 @@ test('real timer authorization and fallback across Gemini turns',async()=>{
  f.controller.abort();await running;
  assert.equal(timer.call({action:'status'}).state,'running','closing voice must not cancel timer');timer.close();
 });
+
+test('Live finalized speech starts timer locally before answer, later model call receives same result',async()=>{
+ const {createDeviceTimer}=await import('../timer.mjs');
+ const f=fixture(),events=[],diagnostics=[];
+ const timer=createDeviceTimer({report:code=>events.push(code)});
+ const running=f.start({timer,reportDisplay:code=>diagnostics.push(code),localWaitMs:5});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message({voiceActivity:{type:'ACTIVITY_START',audioOffset:'0.100s'}});
+ f.socket.message({voiceActivity:{type:'ACTIVITY_END',audioOffset:'1.000s'}});
+ f.socket.message({serverContent:{inputTranscription:{text:'10秒経ったら教えてください',startOffset:'0.100s',endOffset:'1.000s'}}});
+ await until(()=>events.includes('started'));
+ assert.ok(diagnostics.includes('timer-input-recognized'));
+ f.socket.message({toolCall:{functionCalls:[{id:'confirm',name:'cooking_timer',args:{action:'start',seconds:10}}]}});
+ await until(()=>f.socket.sent.some(m=>m.toolResponse?.functionResponses[0].id==='confirm'));
+ const response=f.socket.sent.find(m=>m.toolResponse?.functionResponses[0].id==='confirm');
+ assert.equal(response.toolResponse.functionResponses[0].response.result.ok,true);
+ assert.equal(events.filter(x=>x==='started').length,1);
+ f.socket.message({serverContent:{turnComplete:true}});
+ await tick();
+ assert.equal(events.filter(x=>x==='started').length,1);
+ f.controller.abort();await running;timer.close();
+});

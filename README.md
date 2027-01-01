@@ -216,6 +216,9 @@ timer continues after the voice call closes; it displays an elapsed caption
 and plays a fixed alert sound from the device. It does not replace the recipe
 board. The timer is in memory and does not survive a provider restart.
 If native Gemini omits a timer tool call, an explicit matching transcript
-can initiate the local timer at turn completion. Ambiguous, negative or
+can initiate the local timer on a complete speech transcript, or at turn completion.
+A later matching model function call gets the same result without starting a duplicate timer.
+Fixed outcome codes distinguish missing input, intent mismatch, and successful tool execution.
+Ambiguous, negative or
 unmatched requests cannot set a duration. The opt-in Interactions transport
 does not advertise this timer yet.
