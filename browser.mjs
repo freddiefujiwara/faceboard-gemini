@@ -50,6 +50,14 @@ export function isFocusRequest(text,target){
   if(home.test(value)&&external.test(value))return false;
   return (target==='home'?home:external).test(value);
 }
+// Only the local home tab can use this low-risk recovery when Gemini has
+// inferred a spoken intent but its separate transcript is missing or inaccurate.
+export function blocksVoiceHomeFocus(text){
+ if(typeof text!=='string')return false;
+ const value=text.normalize('NFKC');
+ return /(?:戻さない|戻らない|戻らなく|戻れない|戻れなく|切り替えない|切り替えなく|表示しない|見せない|移動しない|不要|やめて|キャンセル|(?:don't|do not|never)\s+(?:focus|switch|return|show))/iu.test(value)
+  ||isFocusRequest(value,'external');
+}
 export async function focusBrowserTab(target,{execImpl=execute,signal}={}){
   if(!['home','external'].includes(target))throw Error('Invalid browser focus target');
   try{await execImpl(path.join(homedir(),'.local','bin','surface-web-focus'),[target],{timeout:5000,maxBuffer:65536,windowsHide:true,...(signal?{signal}:{})});}

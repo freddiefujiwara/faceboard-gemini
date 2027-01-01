@@ -3,7 +3,7 @@
 import {tools,runTool,speakingAvatarBoard} from 'faceboard-ui';
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
-import {openURL,webURL,isOpenRequest,searchSuggestions,focusBrowserTab,isFocusRequest} from './browser.mjs';
+import {openURL,webURL,isOpenRequest,searchSuggestions,focusBrowserTab,isFocusRequest,blocksVoiceHomeFocus} from './browser.mjs';
 import {capabilityClient,declarationsFor,permitLocalRequest} from './capabilities.mjs';
 import {openEchoAudio} from './echo-audio.mjs';
 import {timerDeclaration,timerIntent,timerMatches} from './timer.mjs';
@@ -203,10 +203,10 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
   const newTurn=()=>{
     let finalize;
     const finalization=new Promise(resolve=>{finalize=resolve;});
-    return {text:'',finished:false,opened:false,overflow:false,changedAfterFinal:false,displayed:false,focused:false,timerUsed:false,timerResult:null,timerRequest:null,timerModelAnswered:false,timerEpoch:null,timerEpochBad:false,timerObserved:false,ended:false,interrupted:false,epoch:null,modernBad:false,activityStarts:0,finalization,finalize};
+    return {text:'',finished:false,opened:false,heardAt:null,grounded:false,overflow:false,changedAfterFinal:false,displayed:false,focused:false,timerUsed:false,timerResult:null,timerRequest:null,timerModelAnswered:false,timerEpoch:null,timerEpochBad:false,timerObserved:false,ended:false,interrupted:false,epoch:null,modernBad:false,activityStarts:0,finalization,finalize};
   };
   const report=code=>{try{reportDisplay(code);}catch{/* Local diagnostic only. */}};
-  let turn=newTurn(),approvedUsed=false,groundedTranscript='',suggestions=null,searchPresented=false;
+  let turn=newTurn(),approvedUsed=false,groundedTranscript='',suggestions=null,searchPresented=false,previousSearchShown=false;
   const pendingApproved=new Map(),seenApproved=new Set();
   const approvedEnabled=!search&&capabilities.devJobs===true&&capabilities.devMode==='local-readme'&&capabilities.submitApproved===true;
   const approvedWindow=Number.isFinite(approvedWaitMs)?Math.max(0,Math.min(3000,approvedWaitMs)):0;
@@ -266,6 +266,7 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
       const message=JSON.parse(raw),input=message.serverContent?.inputTranscription;
       const requestTurn=turn,records=new Map();
       if(message.serverContent?.interrupted)requestTurn.interrupted=true;
+      if(message.serverContent?.groundingMetadata)requestTurn.grounded=true;
       if(timer){
         const v=message.voiceActivity,offset=audioOffset(v?.audioOffset);
         if(v?.type==='ACTIVITY_START'){
@@ -378,7 +379,7 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
             }
             if(playing)return;
             pausedByPlayback=false;
-            if(audible(pcm))activity=timestamp;
+            if(audible(pcm)){activity=timestamp;turn.heardAt=timestamp;}
             send(audioMessage(pcm));lastAudioAt=timestamp;
           }catch{reject();}
         },reject);
@@ -430,7 +431,7 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
             // Keep the required search widget available in its own tab.
             // If the user asked for the Faceboard screen, render the actual
             // answer even when Google Search omitted the display tool call.
-            try{await searchDisplay?.show(groundedTranscript,suggestions,signal);report('search-presented');}catch{report('search-failed');}
+            try{if(searchDisplay){await searchDisplay.show(groundedTranscript,suggestions,signal);previousSearchShown=true;report('search-presented');}}catch{report('search-failed');}
             if(!requestTurn.interrupted&&!requestTurn.overflow&&!closed&&!signal?.aborted&&requestsFaceboardDisplay(requestTurn.text)){
               try{
                 if(!requestTurn.displayed&&client.showGrounded){await client.showGrounded(groundedTranscript);requestTurn.displayed=true;report('grounded-board-ok');}
@@ -500,8 +501,17 @@ export async function runCall({key,client,audio=media(),connect=url=>new WebSock
         },permitFocus:async(target)=>{
           if(!requestTurn.finished&&openWaitMs>0)await delay(openWaitMs,undefined,{signal}).catch(()=>{});
           if(closed||ending||signal?.aborted||requestTurn.opened||requestTurn.interrupted)return false;
-          const permitted=isFocusRequest(requestTurn.text,target);
-          if(permitted){requestTurn.opened=true;focusClaimed=true;}
+          const explicit=isFocusRequest(requestTurn.text,target);
+          // The user has enabled voice navigation: only return to the device's
+          // own existing Faceboard tab after a successful search and fresh
+          // spoken input. Never apply this to external tabs, development,
+          // arbitrary URLs, timers or grounded content in the current turn.
+          const voiceHome=!explicit&&target==='home'&&search&&previousSearchShown&&
+            !requestTurn.grounded&&!requestTurn.overflow&&!requestTurn.changedAfterFinal&&
+            requestTurn.heardAt!==null&&now()-requestTurn.heardAt<=15000&&
+            !blocksVoiceHomeFocus(requestTurn.text);
+          const permitted=explicit||voiceHome;
+          if(permitted){requestTurn.opened=true;focusClaimed=true;if(voiceHome)report('focus-home-voice');}
           else report('focus-intent-rejected');
           return permitted;
         },permitOpen:async()=>{
