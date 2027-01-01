@@ -58,3 +58,22 @@ test('actual Faceboard API: microphone -> Gemini protocol -> caption/Board JSON 
   await until(async()=>(await client.overlay()).buttons.some(b=>b.icon==='microphone'&&b.enabled));
   controller.abort();await p;
 });
+
+test('grounded answer uses real Faceboard HTTP screen even with no model tool call',async t=>{
+ const app=createFaceboard();app.server.listen(0,'127.0.0.1');await once(app.server,'listening');t.after(()=>app.close());
+ const client=displayClient({port:app.server.address().port}),base='http://127.0.0.1:'+app.server.address().port;
+ const controller=new AbortController(),peer=new Peer(),focused=[],sources=[];
+ let recording=false;
+ const running=runCall({key:'fixture',client,signal:controller.signal,search:true,connect:()=>peer,audio:{start(){recording=true;},play(){},flush(){},close(){}},searchDisplay:{show:async(...args)=>sources.push(args)},focus:async target=>{focused.push(target);return {ok:true,focused:target};}});
+ t.after(async()=>{controller.abort();await running;});
+ peer.open();peer.message({setupComplete:{}});await until(()=>recording);
+ const recipe='鶏ひき肉300g、卵1個。弱火で5分。返して3分。';
+ peer.message({serverContent:{inputTranscription:{text:'のし鶏を検索してFaceboardに表示してください'}}});
+ peer.message({serverContent:{outputTranscription:{text:recipe},groundingMetadata:{searchEntryPoint:{renderedContent:'<div>検索候補</div>'}},turnComplete:true}});
+ await until(()=>focused.length===1);
+ const snapshot=await (await fetch(base+'/state')).json();
+ assert.equal(snapshot.screen.layout,'content');
+ assert.equal(snapshot.screen.board.objects.find(o=>o.id==='answer-0').text,recipe);
+ assert.deepEqual(focused,['home']);assert.equal(sources.length,1);
+ controller.abort();await running;
+});
