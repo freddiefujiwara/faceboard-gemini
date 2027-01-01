@@ -76,7 +76,7 @@ test('browser focus uses only the reviewed helper and exact local target',async(
   await assert.rejects(focusBrowserTab('home',{execImpl:async()=>{throw Error('sensitive');}}),/Browser could not confirm tab focus/);
 });
 test('tab focus requires explicit destination and rejects negative or ambiguous speech',()=>{
-  for(const text of ['Faceboardに戻ってください','フェイスボードを前面に','検索結果からFaceboardに戻って','元の画面に切り替えて']){
+  for(const text of ['Faceboardに戻ってください','フェイスボードを前面に','検索結果からFaceboardに戻って','元の画面に切り替えて','Face board に戻れますか','フェイス ボードに戻ってください','フェースボードに戻してください','元のタブに戻って','ホーム画面に戻りましょう']){
     assert.equal(isFocusRequest(text,'home'),true,text);
     assert.equal(isFocusRequest(text,'external'),false,text);
   }
@@ -84,7 +84,7 @@ test('tab focus requires explicit destination and rejects negative or ambiguous 
     assert.equal(isFocusRequest(text,'external'),true,text);
     assert.equal(isFocusRequest(text,'home'),false,text);
   }
-  for(const text of [null,'','今日は？','Faceboardに戻さないで','ブラウザに切り替えないで','そのタブに戻って','Faceboardとブラウザの画面を見せて','検索結果を表示しないで']){
+  for(const text of [null,'','今日は？','Faceboardに戻さないで','ブラウザに切り替えないで','そのタブに戻って','Faceboardとブラウザの画面を見せて','検索結果を表示しないで','フェイス ボードに戻らないで','Faceboardに戻れない','Face boardと検索結果に切り替えて']){
     assert.equal(isFocusRequest(text,'home'),false,text);
     assert.equal(isFocusRequest(text,'external'),false,text);
   }
