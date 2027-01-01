@@ -31,7 +31,13 @@ try{
       catch{console.info('gemini-timer alarm-failed');}
     }
   });
-  await runProvider({key:apiKey,client,timer,signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
+  // Explicit test mode shortens only a connection, never the 60-minute call.
+  // Do not use a value from the model or conversation.
+  const reconnectTest=process.env.FACEBOARD_GEMINI_RECONNECT_TEST;
+  if(reconnectTest!==undefined&&reconnectTest!=='30s')throw Error('Invalid Gemini reconnect test mode');
+  if(reconnectTest&&call)throw Error('Reconnect test requires Bidi transport');
+  if(reconnectTest)console.info('gemini-display session-test-30s');
+  await runProvider({key:apiKey,client,timer,connectionMs:reconnectTest?30000:undefined,signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
 }catch{
   console.error('Faceboard Gemini needs a private API key file and a working local display.');
   process.exitCode=1;
