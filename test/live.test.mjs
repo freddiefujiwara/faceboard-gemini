@@ -524,6 +524,22 @@ test('Bidi voice tab focus works with Search and only one explicit same-turn des
  f.controller.abort();await running;
 });
 
+test('focus helper failure permits a single end-of-turn retry for the same explicit request',async()=>{
+ const f=fixture(),focused=[],diagnostics=[];
+ const running=f.start({search:true,openWaitMs:5,reportDisplay:x=>diagnostics.push(x),focus:async target=>{
+  focused.push(target);if(focused.length===1)throw Error('temporary focus error');return {ok:true,focused:target};
+ }});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ f.socket.message({serverContent:{inputTranscription:{text:'フェイス ボードに戻れますか',finished:true}}});
+ f.socket.message({toolCall:{functionCalls:[{id:'home-retry',name:'focus_browser_tab',args:{target:'home'}}]}});
+ await until(()=>diagnostics.includes('focus-helper-failed'));
+ assert.deepEqual(focused,['home']);
+ f.socket.message({serverContent:{turnComplete:true}});
+ await until(()=>diagnostics.includes('focus-fallback-ok'));
+ assert.deepEqual(focused,['home','home']);
+ f.controller.abort();await running;
+});
+
 test('grounded recipe returns to Faceboard even without model display or focus calls',async()=>{
  const f=fixture(),events=[];
  f.client.showGrounded=async text=>events.push(['board',text]);

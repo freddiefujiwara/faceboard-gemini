@@ -39,10 +39,10 @@ export async function openURL(value,{execImpl=execute,signal}={}){
 // address, command or user-supplied executable may reach the helper.
 export function isFocusRequest(text,target){
   if(typeof text!=='string'||!text||!['home','external'].includes(target))return false;
-  const value=text.normalize('NFKC').replace(/(?:Faceboard|フェイスボード|フェースボード|検索結果(?:の)?(?:画面|タブ)?|ブラウザ(?:の)?(?:画面|タブ)?)から/giu,'');
-  if(/(?:戻さない|戻らない|戻らなく|切り替えない|切り替えなく|表示しない|見せない|移動しない|不要|(?:don't|do not|never)\s+(?:focus|switch|return|show))/iu.test(value))return false;
-  const action=/(?:戻って|戻して|戻す|戻りたい|切り替えて|切り替える|切り替えたい|切替|見せて|表示して|前面|フォーカス|\b(?:focus|switch|return|show)\b)/iu;
-  const home=/(?:Faceboard|フェイスボード|フェースボード|レシピ(?:の)?画面|元の画面|メイン画面)/iu;
+  const value=text.normalize('NFKC').replace(/(?:face[\s・-]*board|フェ[イー]ス[\s・-]*ボー[ドト])/giu,'Faceboard').replace(/(?:Faceboard|検索結果(?:の)?(?:画面|タブ)?|ブラウザ(?:の)?(?:画面|タブ)?)から/giu,'');
+  if(/(?:戻さない|戻らない|戻らなく|戻れない|戻れなく|切り替えない|切り替えなく|表示しない|見せない|移動しない|不要|(?:don't|do not|never)\s+(?:focus|switch|return|show))/iu.test(value))return false;
+  const action=/(?:戻って|戻して|戻す|戻りたい|戻れますか|戻れませんか|戻りましょう|切り替えて|切り替えられますか|切り替えできますか|切り替える|切り替えたい|切替|見せて|表示して|前面|フォーカス|\b(?:focus|switch|return|show)\b)/iu;
+  const home=/(?:Faceboard|フェイスボード|フェースボード|レシピ(?:の)?画面|元(?:の)?(?:画面|タブ)|最初の画面|ホーム(?:画面|タブ)|メイン画面)/iu;
   const external=/(?:検索(?:結果)?(?:の)?(?:画面|タブ|ページ)?|ブラウザ|外部(?:の)?(?:画面|タブ|ページ)|search|browser|external)/iu;
   if(!action.test(value))return false;
   // If a user names both destinations, use the clearly requested destination
