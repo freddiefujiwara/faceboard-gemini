@@ -150,3 +150,72 @@ test('short reconnect cannot extend the inactivity deadline',async()=>{
     assert.equal(second.readyState,3);
   }finally{f.controller.abort();await running;}
 });
+
+test('no official handle: completed conversation is seeded as user-only data, never as a tool or fresh utterance',async()=>{
+  const f=fixture({connectionMs:25,maxMs:3000,idleMs:2500}),running=f.start();
+  try{
+    const first=await f.ready(0),record='のし鶏、直前は弱火で7分。';
+    first.message({serverContent:{inputTranscription:{text:'のし鶏を作っています。弱火で7分'},outputTranscription:{text:record},turnComplete:true}});
+    first.message({sessionResumptionUpdate:{resumable:false}});
+    await wait(()=>f.captions.includes(record));
+    f.audio[0].input(heard);
+    await wait(()=>f.sockets[1]);const second=f.sockets[1];
+    assert.equal(first.readyState,3);assert.equal(f.audio[0].closed,true);
+    second.open();second.message({setupComplete:{}});
+    await wait(()=>second.sent.some(m=>m.clientContent));
+    await wait(()=>f.audio[1]?.input);
+    assert.deepEqual(second.sent[0].setup.sessionResumption,{});assert.ok(second.sent[0].setup.tools[0].functionDeclarations.length);
+    assert.equal(second.sent[0].setup.historyConfig,undefined);
+    const seed=second.sent[1].clientContent;
+    assert.equal(seed.turnComplete,false,'quoted context never triggers generation');assert.equal(seed.turns.length,1);assert.equal(seed.turns[0].role,'user');
+    const contents=JSON.parse(seed.turns[0].parts[0].text.split('Historical conversation (JSON): ')[1]);
+    assert.equal(contents.at(-1).assistant,record);assert.match(contents.at(-1).user,/のし鶏/);
+    const historicalTool={id:'replay-new-id',name:'show_kpi',args:{title:'should not be shown'}};
+    second.message({toolCall:{functionCalls:[historicalTool]}});
+    await wait(()=>second.sent.some(m=>m.toolResponse));
+    assert.equal(f.tools.length,0);assert.match(second.sent.at(-1).toolResponse.functionResponses[0].response.error,/not a new user request/);
+    second.message({serverContent:{outputTranscription:{text:'READY'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'ABAAEA=='}}]},turnComplete:true}});
+    await wait(()=>f.audio[1]?.input);
+    assert.ok(!f.captions.includes('READY'),'seed speech is not shown');
+    assert.ok(!second.sent.some(m=>m.contextUpdate),'normal tools are declared on the initial setup');
+    f.audio[1].input(heard); // even background energy does not authorize a tool
+    second.message({toolCall:{functionCalls:[{...historicalTool,id:'late-replay'}]}});
+    await wait(()=>second.sent.filter(m=>m.toolResponse).length===2);
+    assert.equal(f.tools.length,0,'no stale execution before fresh provider speech evidence');
+    f.audio[1].input(Buffer.alloc(4));
+    second.message({voiceActivity:{type:'ACTIVITY_START',audioOffset:'0s'}});
+    second.message({serverContent:{inputTranscription:{text:'次は何でしたか'},outputTranscription:{text:contents.at(-1).assistant},turnComplete:true}});
+    await wait(()=>f.captions.filter(x=>x===record).length===2);
+    assert.ok(f.log.includes('session-handle-unavailable'));
+    assert.ok(f.log.includes('session-history-fallback'));assert.ok(f.log.includes('session-history-context-sent'));
+    assert.ok(!f.log.some(x=>x.includes('のし鶏')));
+  }finally{f.controller.abort();await running;}
+});
+
+test('GoAway fallback omits unfinished turns and bounds the completed-text record',async()=>{
+  const f=fixture({maxMs:3000,idleMs:2500}),running=f.start();
+  try{
+    const first=await f.ready(0);
+    for(let i=0;i<10;i++)first.message({serverContent:{inputTranscription:{text:'手順'+i},outputTranscription:{text:'完了した手順'+i+'。'},turnComplete:true}});
+    await wait(()=>f.captions.includes('完了した手順9。'));
+    first.message({serverContent:{inputTranscription:{text:'未完了発話は含めない'}}});
+    first.message({goAway:{timeLeft:'0.5s'}});
+    await wait(()=>f.sockets[1]);const second=f.sockets[1];second.open();second.message({setupComplete:{}});
+    await wait(()=>second.sent.some(m=>m.clientContent));
+    const payload=second.sent.at(-1).clientContent.turns[0].parts[0].text.split('Historical conversation (JSON): ')[1],history=JSON.parse(payload);
+    assert.ok(history.length<=6);assert.ok(payload.length<=6000);
+    assert.ok(payload.includes('完了した手順9'));assert.ok(!payload.includes('未完了発話'));assert.ok(!payload.includes('完了した手順0'));
+    assert.ok(f.log.includes('session-history-incomplete-omitted'));
+    second.message({serverContent:{turnComplete:true}});await wait(()=>f.audio[1]?.input);
+  }finally{f.controller.abort();await running;}
+});
+
+test('fallback setup timeout keeps the microphone off and never starts more connections',async()=>{
+  const f=fixture({connectionMs:10,maxMs:2000,idleMs:1800,setupMs:500}),running=f.start();
+  const first=await f.ready(0);
+  first.message({serverContent:{inputTranscription:{text:'料理'},outputTranscription:{text:'次は7分。'},turnComplete:true}});
+  await wait(()=>f.sockets[1]);const second=f.sockets[1];second.open();
+  assert.equal(f.audio[1].input,undefined);
+  await assert.rejects(running,error=>error.resumeUnavailable===true);
+  assert.equal(f.sockets.length,2);assert.equal(f.audio[1].input,undefined);
+});
