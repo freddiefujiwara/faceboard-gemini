@@ -30,15 +30,26 @@ close button. It does not open a microphone or a Google connection while idle.
 A single upstream WebSocket has a separate provider lifetime. Faceboard
 enables Google's context-window compression and session resumption and
 refreshes the socket after 55 minutes or when Google sends GoAway earlier.
-Only a current resumable checkpoint at a completed turn is used; the user
-sees 再接続中… until the new connection is ready. If no safe checkpoint is
-available before the connection must end, the call ends instead of starting
-a new conversation or replaying tool actions. A clean checkpoint may also
-recover a transport-loss close; setup, protocol, authorization and quota
-errors are not retried automatically. Automatic reconnects are capped at
-12 per logical call. No resume handle, speech or transcript is written to
-disk or service logs. Provider compression can discard older context; it
-is not a guarantee that every fact from an hour of conversation is retained.
+Prefer a current resumable checkpoint at a completed turn. If the provider
+does not supply one before a connection refresh, restore only the most recent
+six completed turns (at most 6000 characters of text, with recognizable
+credentials redacted). The bounded record stays in memory for the active
+logical call and is discarded at its end. No audio, tool requests/results or
+unfinished speech are replayed. Gemini Live 1 Bidi accepts user-role text
+history, not historyConfig/model turns. Quoted context is sent as a user-role
+clientContent message with turnComplete=false before the microphone starts,
+so loading it does not trigger generation. Normal tools including Search are
+declared at setup; no mid-session tool update is required. Unsolicited speech,
+display and local tools are suppressed until new voice input, and new provider
+speech evidence is required before any local tool is authorized.
+If the deadline falls mid-utterance, the last completed conversation is
+restored and the unfinished utterance is omitted. If no safe context exists,
+or recovery fails, the call ends instead of restarting without context.
+Unexpected transport loss may recover a completed record; setup, protocol,
+authorization and quota errors are not retried automatically. Automatic
+reconnects are capped at 12 per logical call. No resume handle, audio or
+transcript is written to disk or service logs. Provider compression and
+bounded text fallback cannot retain every fact from an hour of conversation.
 The optional experimental Interactions transport is not covered by this
 Bidi resumption logic.
 The first version uses turn-based audio: while Gemini speaks, local
@@ -62,7 +73,8 @@ systemctl --user restart faceboard-gemini.service
 ```
 
 The 30-second deadline requests a connection handoff, waiting for a safe
-completed turn and checkpoint (up to 15 seconds). It does not shorten the
+completed turn and checkpoint (up to 15 seconds), or restores the latest
+completed record when the provider has no handle. It does not shorten the
 logical 60-minute call. The test mode accepts only `30s`; use the default
 Bidi transport. Press the microphone once and say a fictional or harmless
 test fact, e.g. 「のし鶏を作っています。次は弱火で7分です。覚えてね」.
@@ -75,12 +87,16 @@ Use only diagnostic event names in logs:
 
 ```sh
 journalctl --user -u faceboard-gemini.service --since '5 minutes ago' --no-pager -o cat \
-  | grep -E '^gemini-display session-(test-30s|connection-limit|goaway|resume-checkpoint|reconnecting|resumed|resume-unavailable|end-[a-z-]+)$'
+  | grep -E '^gemini-display session-(test-30s|connection-limit|goaway|resume-checkpoint|reconnecting|resumed|resume-unavailable|history-[a-z-]+|handle-[a-z-]+|handoff-pause|end-[a-z-]+)$'
 ```
 
-Expect `session-connection-limit`, `session-resume-checkpoint`,
-`session-reconnecting`, and `session-resumed` on a successful handoff.
-If the adapter logs `session-resume-unavailable`, it did not recover context.
+A native handoff logs connection-limit, resume-checkpoint, reconnecting and
+resumed. A text fallback instead logs session-history-fallback,
+session-history-seed-start and session-history-context-sent. The events
+session-handle-received, session-handle-busy and session-handle-unavailable
+report provider checkpoint eligibility without exposing its value.
+If session-resume-unavailable appears, recovery failed. Either successful transport path must still be checked
+by the actual spoken recall response.
 End with the × button; verify no more reconnect occurs. Restore production
 settings after the test (do not restart while a user call is active):
 
