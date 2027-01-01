@@ -63,8 +63,8 @@ test('grounded answer uses real Faceboard HTTP screen even with no model tool ca
  const app=createFaceboard();app.server.listen(0,'127.0.0.1');await once(app.server,'listening');t.after(()=>app.close());
  const client=displayClient({port:app.server.address().port}),base='http://127.0.0.1:'+app.server.address().port;
  const controller=new AbortController(),peer=new Peer(),focused=[],sources=[];
- let recording=false;
- const running=runCall({key:'fixture',client,signal:controller.signal,search:true,connect:()=>peer,audio:{start(){recording=true;},play(){},flush(){},close(){}},searchDisplay:{show:async(...args)=>sources.push(args)},focus:async target=>{focused.push(target);return {ok:true,focused:target};}});
+ let recording=false,input;
+ const running=runCall({key:'fixture',client,signal:controller.signal,search:true,connect:()=>peer,audio:{start(onAudio){input=onAudio;recording=true;},play(){},flush(){},close(){}},searchDisplay:{show:async(...args)=>sources.push(args)},focus:async target=>{focused.push(target);return {ok:true,focused:target};}});
  t.after(async()=>{controller.abort();await running;});
  peer.open();peer.message({setupComplete:{}});await until(()=>recording);
  const recipe='鶏ひき肉300g、卵1個。弱火で5分。返して3分。';
@@ -75,6 +75,14 @@ test('grounded answer uses real Faceboard HTTP screen even with no model tool ca
  assert.equal(snapshot.screen.layout,'content');
  assert.equal(snapshot.screen.board.objects.find(o=>o.id==='answer-0').text,recipe);
  assert.deepEqual(focused,['home']);assert.equal(sources.length,1);
+ // Gemini can hear native speech and invoke a tool before (or without)
+ // delivering a separate input transcript. Returning home preserves the board.
+ input(Buffer.from([0,16,0,16]));
+ peer.message({toolCall:{functionCalls:[{id:'home-voice',name:'focus_browser_tab',args:{target:'home'}}]}});
+ const response=await until(()=>peer.sent.flatMap(m=>m.toolResponse?.functionResponses??[]).find(m=>m.id==='home-voice'));
+ assert.deepEqual(response.response,{result:{ok:true,focused:'home'}});
+ assert.deepEqual(focused,['home','home']);
+ assert.deepEqual((await (await fetch(base+'/state')).json()).screen.board,snapshot.screen.board);
  controller.abort();await running;
 });
 

@@ -231,3 +231,10 @@ The graph is removed on call close; missing echo cancellation falls back
 to the previous half-duplex behavior rather than looping speaker audio.
 Default calls use the verified half-duplex path until real microphone
 and speaker signal tests confirm the experimental path.
+
+After a successful search, a spoken home-tab request can return to the existing
+local Faceboard tab when Gemini supplies a valid focus tool call but the separate
+input transcript is missing or misrecognized. Fresh microphone speech is required.
+Current-turn grounding, negative requests, and external destinations are excluded.
+This does not relax the approval rules for timers, navigation to arbitrary URLs,
+or development jobs.

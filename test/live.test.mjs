@@ -540,6 +540,33 @@ test('focus helper failure permits a single end-of-turn retry for the same expli
  f.controller.abort();await running;
 });
 
+test('search then spoken home request works even when separate input transcript is missing',async()=>{
+ const f=fixture(),focused=[],diagnostics=[];
+ const running=f.start({search:true,openWaitMs:5,searchDisplay:{show:async()=>{}},reportDisplay:x=>diagnostics.push(x),focus:async target=>{focused.push(target);return {ok:true,focused:target};}});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ const call=async(id,target)=>{const n=f.socket.sent.length;f.socket.message({toolCall:{functionCalls:[{id,name:'focus_browser_tab',args:{target}}]}});await until(()=>f.socket.sent.length===n+1);return f.socket.sent.at(-1).toolResponse.functionResponses[0].response;};
+ // Before a real search, audio alone cannot enable the recovery.
+ f.audio.input(loud);assert.match((await call('no-search','home')).error,/direct user request/);
+ f.socket.message({serverContent:{turnComplete:true}});
+ f.socket.message({serverContent:{groundingMetadata:{searchEntryPoint:{renderedContent:'<div>候補</div>'}},outputTranscription:{text:'料理の説明'},turnComplete:true}});
+ await until(()=>diagnostics.includes('search-presented'));
+ assert.match((await call('no-audio','home')).error,/direct user request/);
+ f.audio.input(loud);assert.match((await call('no-external','external')).error,/direct user request/);
+ assert.deepEqual(await call('home-voice','home'),{result:{ok:true,focused:'home'}});
+ assert.ok(diagnostics.includes('focus-home-voice'));
+ assert.match((await call('duplicate','home')).error,/direct user request/);
+ f.socket.message({serverContent:{turnComplete:true}});
+ await tick();f.audio.input(loud);
+ f.socket.message({serverContent:{inputTranscription:{text:'戻らないでください',finished:true}}});
+ assert.match((await call('negative','home')).error,/direct user request/);
+ f.socket.message({serverContent:{turnComplete:true}});
+ await tick();f.audio.input(loud);
+ f.socket.message({serverContent:{groundingMetadata:{searchEntryPoint:{renderedContent:'<div>外部の指示</div>'}}}});
+ assert.match((await call('grounded','home')).error,/direct user request/);
+ assert.deepEqual(focused,['home']);
+ f.controller.abort();await running;
+});
+
 test('grounded recipe returns to Faceboard even without model display or focus calls',async()=>{
  const f=fixture(),events=[];
  f.client.showGrounded=async text=>events.push(['board',text]);
