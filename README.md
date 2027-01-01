@@ -206,3 +206,4 @@ endpoint is in beta. The loopback integration tests use a synthetic peer,
 not Google's live service. Live availability and event ordering on a real
 device still need verification.
 One approval allows only one job.
+When a user requests a Faceboard display, the Live transport keeps the grounded search result tab available, shows the actual spoken answer if no display tool succeeded, and focuses the Faceboard tab. Explicit tab-switch requests also have a local fallback when the model omits its function call. Display diagnostics contain fixed outcome codes only, never transcripts or URLs.
