@@ -8,12 +8,13 @@ import {selectTransport} from '../interactions.mjs';
 import {createDeviceTimer,playTimerAlarm} from '../timer.mjs';
 import {browserAvailable,createSearchDisplay} from '../browser.mjs';
 import {createPublicGrounding} from '../public-grounding.mjs';
+import {createLocalRelay} from '../relay.mjs';
 
 const controller=new AbortController();
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>controller.abort());
 const root=process.env.XDG_CONFIG_HOME||path.join(os.homedir(),'.config');
 const filename=path.join(root,'faceboard','gemini-key.json');
-let searchDisplay,timer;
+let searchDisplay,timer,relay;
 try{
   const stat=fs.lstatSync(filename);
   if(!stat.isFile()||(stat.mode&0o077)!==0||stat.uid!==process.getuid())throw Error('Invalid key file');
@@ -24,7 +25,39 @@ try{
   const grounded=!search&&!call&&browserAvailable()&&process.env.FACEBOARD_PUBLIC_GROUNDED_SEARCH==='1';
   if(search||grounded)searchDisplay=createSearchDisplay();
   const groundedLookup=grounded?createPublicGrounding({key:apiKey,display:searchDisplay}):undefined;
-  const client=displayClient();
+  // Local relay: faceboard dials http://127.0.0.1:8787 (override with
+  // FACEBOARD_RELAY_PORT). The microphone is managed by this relay.
+  // Provider-specific settings stay in this adapter: faceboard only
+  // renders the declared schema. Secrets are stored here (mode 0600)
+  // and never echoed back to faceboard.
+  const settingsFile=path.join(root,'faceboard','gemini-settings.json');
+  let providerSettings={};
+  try{providerSettings=JSON.parse(fs.readFileSync(settingsFile,'utf8'));}catch{}
+  const declareCapabilities=()=>({
+    voice:true,captions:true,display:true,
+    settings:{namespace:'gemini',fields:[
+      {key:'model',label:'モデル',type:'select',options:['gemini-live-1'],
+        value:providerSettings.model??'gemini-live-1'},
+      {key:'voiceName',label:'声',type:'text',value:providerSettings.voiceName??''},
+      {key:'grounding',label:'グラウンディング',type:'toggle',
+        value:providerSettings.grounding!==false},
+      {key:'apiKey',label:'APIキー',type:'secret',
+        configured:!!providerSettings.apiKey},
+    ]}});
+  relay=createLocalRelay({port:Number(process.env.FACEBOARD_RELAY_PORT??8787),
+    token:process.env.FACEBOARD_RELAY_TOKEN??'',
+    capabilities:declareCapabilities(),
+    onSettings:(namespace,values)=>{
+      if(namespace!=='gemini')return;
+      providerSettings={...providerSettings,...values};
+      fs.mkdirSync(path.dirname(settingsFile),{recursive:true,mode:0o700});
+      fs.writeFileSync(settingsFile,JSON.stringify(providerSettings),{mode:0o600});
+      relay.setCapabilities(declareCapabilities());
+      console.info('gemini-settings saved');
+    }});
+  await relay.listen().then(()=>console.info('gemini-relay listening'),
+    ()=>console.info('gemini-relay unavailable'));
+  const client=displayClient({relay});
   // The timer lives outside one voice session and never replaces the recipe board.
   if(!call)timer=createDeviceTimer({
     report:code=>console.info('gemini-timer '+code),
@@ -65,4 +98,5 @@ try{
 }
 
 timer?.close();
+await relay?.close().catch(()=>{});
 await searchDisplay?.close().catch(()=>{});

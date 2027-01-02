@@ -21,6 +21,7 @@
     "barge-in.mjs",
     "call-memory-store.mjs",
     "browser.mjs",
+    "relay.mjs",
     "public-grounding.mjs",
     "capabilities.mjs",
     "gh-read.mjs",
@@ -35,7 +36,7 @@
     "interactions-gate.mjs"
   ],
   "scripts": {
-    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=timer.mjs --test-coverage-include=echo-audio.mjs --test-coverage-include=barge-in.mjs --test-coverage-include=browser.mjs --test-coverage-include=capabilities.mjs --test-coverage-include=gh-read.mjs --test-coverage-include=job-history.mjs --test-coverage-include=dev-jobs.mjs --test-coverage-include=interactions.mjs --test-coverage-include=interactions-gate.mjs test/*.test.mjs",
+    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=timer.mjs --test-coverage-include=echo-audio.mjs --test-coverage-include=barge-in.mjs --test-coverage-include=browser.mjs --test-coverage-include=relay.mjs --test-coverage-include=capabilities.mjs --test-coverage-include=gh-read.mjs --test-coverage-include=job-history.mjs --test-coverage-include=dev-jobs.mjs --test-coverage-include=interactions.mjs --test-coverage-include=interactions-gate.mjs test/*.test.mjs",
     "test:integration": "bash integration/test.sh"
   },
   "dependencies": {

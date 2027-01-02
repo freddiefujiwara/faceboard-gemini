@@ -233,7 +233,7 @@ export function requestsFaceboardDisplay(text){
   if(typeof text!=='string'||!text||/(?:表示しない|表示しなく|見せない|出さない|音声だけ|声だけ|読み上げだけ|画面不要|画面は不要|do not show|don't show)/iu.test(text))return false;
   return /(?:Faceboard|フェイスボード|フェースボード|画面).{0,120}(?:表示|見せて|出して|描画)|(?:表示|見せて|描画).{0,30}(?:Faceboard|フェイスボード|フェースボード)/iu.test(text)&&!/(?:ブラウザ|検索結果のタブ).{0,30}(?:表示|見せて|出して)/iu.test(text);
 }
-export function displayClient({port=2525,fetchImpl=fetch}={}){
+export function displayClient({port=2525,fetchImpl=fetch,relay}={}){
   const base='http://127.0.0.1:'+port;
   const request=async(route,payload,signal)=>{
     const timer=AbortSignal.timeout(4000);
@@ -256,16 +256,31 @@ export function displayClient({port=2525,fetchImpl=fetch}={}){
     },
     patch:values=>request('/overlay',values),
     wait:signal=>request('/overlay/wait?timeout=1',undefined,signal),
+    // The connected local relay manages the microphone button;
+    // this adapter only reports call state and receives presses.
+    // Ordinary overlay buttons (fresh-call, answers) stay as they are.
     async mic(state,enabled=true,rememberCalls=false){
+      relay?.micState(state==='calling'?'calling':state==='connecting'?'connecting':'waiting');
       const {buttons}=await request('/overlay');
       const kept=buttons.filter(b=>!['microphone','mic','gemini-fresh-call'].includes(b.id)&&b.icon!=='microphone');
-      if(state==='idle'){
-        kept.push({id:'microphone',label:'マイク',icon:'microphone',enabled});
-        if(rememberCalls)kept.push({id:'gemini-fresh-call',label:'新規（記憶消去）',enabled});
-      }
+      // Compatibility: older faceboard shows this registration;
+      // current faceboard strips it and manages the button itself
+      // through the relay. Presses arrive via overlay wait or relay.
+      if(state==='idle')kept.push({id:'microphone',label:'マイク',icon:'microphone',enabled});
       if(state==='calling')kept.push({id:'microphone',label:'×',enabled});
+      if(state==='idle'&&rememberCalls)kept.push({id:'gemini-fresh-call',label:'新規（記憶消去）',enabled});
       await request('/overlay',{buttons:kept,...(state==='calling'?{}:{caption:null,avatar:null})});
     },
+    waitMic:signal=>relay?relay.waitMic(signal):new Promise(()=>{}),
+    // Captions are common-protocol events; overlay patch is the
+    // fallback for older faceboard without a relay connection.
+    async caption(text,{final=false,speaker='assistant',phraseId=null}={}){
+      if(relay?.caption({text,final,speaker,phraseId}))return;
+      await request('/overlay',{caption:text||null});
+    },
+    display:value=>{relay?.display(value);},
+    browserIntent:(request,options)=>relay?relay.browserIntent(request,options)
+      :Promise.reject(Object.assign(Error('faceboard_offline'),{code:'faceboard_offline'})),
     async status(state,text){
       const {screen}=await request('/state');
       await request('/status',{id:screen.id,face:{state},caption:text});
@@ -1176,7 +1191,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
           else {if(search)groundedTranscript=(next.startsWith(groundedTranscript)?next:(groundedTranscript.endsWith(next)?groundedTranscript:groundedTranscript+next)).slice(-16000);
           transcript=next.startsWith(transcript)?next:(transcript.endsWith(next)?transcript:transcript+next);}
           transcript=transcript.slice(-2000);
-          await client.patch({caption:caption(transcript)||null});
+          await (client.caption?client.caption(caption(transcript),{speaker:'user'}):client.patch({caption:caption(transcript)||null}));
           if(requestTurn.bargeDiscard){await client.patch({avatar:null,caption:'聞いています…'});return;}
         }
         for(const part of pendingTimerSpeech?[]:content.modelTurn?.parts??[]){
@@ -1569,14 +1584,14 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
       }
       let press;
       while(!signal.aborted){
-        press=await client.wait(signal);
+        press=await Promise.race([client.wait(signal),client.waitMic?client.waitMic(signal):new Promise(()=>{})]);
         if(press.id==='microphone')break;
         if(memory&&!preference.supported&&press.id==='gemini-fresh-call'){
           memory.clear();memoryReport('call-memory-cleared-ui');break;
         }
         const {buttons}=await client.overlay();
         preference=await memoryPreference();
-        if(!buttons.some(b=>b.id==='microphone')||memory&&buttons.some(b=>b.id==='gemini-fresh-call')===preference.supported){
+        if(memory&&buttons.some(b=>b.id==='gemini-fresh-call')===preference.supported){
           if(memory)await client.mic('idle',true,!preference.supported);else await client.mic('idle');
         }
       }
@@ -1594,9 +1609,8 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
       // One long-poll at a time; don't race independent waiters across calls.
       const ending=(async()=>{
         while(!callSignal.aborted){
-          const pressed=await client.wait(callSignal);
+          const pressed=await Promise.race([client.wait(callSignal),client.waitMic?client.waitMic(callSignal):new Promise(()=>{})]);
           if(pressed.id==='microphone'){controller.abort();return;}
-          if(!(await client.overlay()).buttons.some(b=>b.id==='microphone'))throw Error('Faceboard restarted');
         }
       })().catch(()=>controller.abort());
       const result=await active;
