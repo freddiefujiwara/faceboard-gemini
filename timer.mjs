@@ -2,8 +2,11 @@
 // credentials. The same timer instance survives individual Live calls.
 import {spawn} from 'node:child_process';
 
-export const timerDeclaration={name:'cooking_timer',behavior:'BLOCKING',
- description:'タイマー操作。明示された時間でタイマーを開始・確認・停止します。 For example, 10秒タイマーをお願いします -> start, seconds:10. Only when the current user explicitly asks for a timer, use start with the requested exact seconds, status for remaining time, or cancel. A successful result is authoritative. Never claim the timer is running or elapsed without checking this tool. If the tool requests time confirmation, ask the user to state the exact duration in a fresh turn (e.g. 「10秒でお願いします」). Never suggest the actual duration or treat a bare yes or a recipe duration as confirmation. There is one timer at a time; let it finish or cancel before starting another.',
+// Live transcriptions are independent of tool-call delivery. A non-blocking
+// timer lets the service finish an utterance before sending one actual result.
+// https://ai.google.dev/gemini-api/docs/live-tools#async-function-calling
+export const timerDeclaration={name:'cooking_timer',behavior:'NON_BLOCKING',
+ description:'タイマー操作。明示された時間でタイマーを開始・確認・停止します。 For example, 10秒タイマーをお願いします -> start, seconds:10. Only when the current user explicitly asks for a timer, use start with the requested exact seconds or cancel. Read-only status may be used whenever you need authoritative timer state. While a timer request is awaiting its result, do not say it succeeded or failed; wait for the single function response. Consult the actual timer status in the response before asserting any current state. A successful result is authoritative. Never claim the timer is running or elapsed without checking this tool. If the tool requests time confirmation, ask the user to state the exact duration in a fresh turn (e.g. 「10秒でお願いします」). Never suggest the actual duration or treat a bare yes or a recipe duration as confirmation. There is one timer at a time; let it finish or cancel before starting another.',
  parametersJsonSchema:{type:'object',properties:{action:{type:'string',enum:['start','status','cancel']},seconds:{type:'integer',minimum:1,maximum:3600}},required:['action'],additionalProperties:false}};
 
 const digits='〇一二三四五六七八九';
