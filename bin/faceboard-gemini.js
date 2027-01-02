@@ -37,7 +37,13 @@ try{
   if(reconnectTest!==undefined&&reconnectTest!=='30s')throw Error('Invalid Gemini reconnect test mode');
   if(reconnectTest&&call)throw Error('Reconnect test requires Bidi transport');
   if(reconnectTest)console.info('gemini-display session-test-30s');
-  await runProvider({key:apiKey,client,timer,connectionMs:reconnectTest?30000:undefined,signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
+  // Explicit opt-in: recent completed text stays in process memory only.
+  // No cross-call memory is available for the experimental Interactions API.
+  const rememberSetting=process.env.FACEBOARD_GEMINI_REMEMBER_CALLS;
+  if(rememberSetting!==undefined&&!['0','1'].includes(rememberSetting))throw Error('Invalid Gemini call memory setting');
+  const rememberCalls=rememberSetting==='1'&&!call;
+  if(rememberSetting==='1'&&call)console.info('gemini-display call-memory-unsupported-transport');
+  await runProvider({key:apiKey,client,timer,rememberCalls,connectionMs:reconnectTest?30000:undefined,signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
 }catch{
   console.error('Faceboard Gemini needs a private API key file and a working local display.');
   process.exitCode=1;
