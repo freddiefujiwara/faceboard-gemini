@@ -11,7 +11,8 @@
     "linux"
   ],
   "bin": {
-    "faceboard-gemini": "bin/faceboard-gemini.js"
+    "faceboard-gemini": "bin/faceboard-gemini.js",
+    "faceboard-merge-operator": "bin/faceboard-merge-operator.js"
   },
   "files": [
     "live.mjs",
@@ -21,6 +22,8 @@
     "browser.mjs",
     "capabilities.mjs",
     "gh-read.mjs",
+    "merge-preflight.mjs",
+    "merge-worker.mjs",
     "job-history.mjs",
     "bin",
     "README.md",

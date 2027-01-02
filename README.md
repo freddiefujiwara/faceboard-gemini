@@ -571,3 +571,168 @@ not implement those capabilities.
 Tests use synthetic worker responses, exercise ending a call and querying
 the accepted job through a new client and the same persisted index, and
 never contact a real worker or third-party service.
+
+## Optional merge-only capability (separate operator approval required)
+
+This is a staged opt-in worker candidate. It is disabled by default and
+requires separate operator provisioning before voice merge tools appear. It is separate from read-only GitHub inspection and the
+one-use approved development worker. The existing ordinary `gh` login
+is not sufficient evidence that its principal lacks admin/ruleset bypass.
+No live credential, real network request or merge was used in tests.
+
+The operator must separately provision and review a least-privilege
+merge identity for exactly the registered public repositories. It must
+have no branch/ruleset bypass, no force/admin permission, and must be
+subject to server-enforced approvals and strict required checks. Verify
+actual applicable branch protection and rulesets (including inherited
+rules, app identities, exception actors and merge queue). If they cannot
+be verified, the operation is unavailable. A general-purpose owner/admin
+token is not an acceptable substitute.
+
+The staged protocol is:
+
+1. On a fresh explicit request naming registered repo and exact numeric
+   PR, e.g. 「faceboard-gemini PR29 マージできるか確認して」, independently
+   collect current repo visibility, PR number, exact head/base SHA,
+   target main, open/non-draft/mergeable/CLEAN state, current-head review
+   approval where configured, an explicit PR-required protection object,
+   and strict applicable check policies. This scaffold requires
+   every relevant check to be completed successfully on that exact head
+   and app identities to match all required contexts. Missing, skipped,
+   neutral, stale, ambiguous and pending checks fail closed. It rejects
+   merge queues and unverified/no-bypass policy as well.
+2. Show the exact repository, PR number, head SHA, base SHA and fixed
+   squash method and verified GitHub review count to the human operator. The operator, not the model,
+   creates a private one-use approval binding those exact fields, action
+   merge, version, random 128-bit nonce, and short expiration (at most
+   ten minutes). `approvalMatches` validates scope only. It neither
+   authenticates a human nor records/consumes an approval. A future
+   trusted local broker must own that process, protect the approval
+   from model/ordinary helper writes, lock against concurrent use and
+   durably consume the nonce before the mutation. Never reuse the
+   development worker approval or a generic chat confirmation.
+3. Immediately re-fetch and re-check every prerequisite and exact SHA.
+   For the future reviewed executor, use only the dedicated no-bypass
+   credential to request the fixed repository's exact PR merge, with
+   the expected head SHA and fixed squash method. Prefer a direct
+   fixed-purpose REST merge request (no generic model-supplied API
+   path or arguments); ordinary CLI merge behavior can enqueue or
+   enable automatic merging on some branches. Server rules must
+   enforce the same safety prerequisites at mutation time. Never
+   enable auto-merge, enqueue, bypass, force, change branch protection,
+   create commits, delete branches, publish releases or deploy.
+4. Verify actual merge result and remote PR state. On incomplete,
+   failed or ambiguous response, stop; inspect status by exact PR
+   number without resubmitting. A successful preflight never means
+   merged, and a consumed approval is not reusable.
+
+The module now supplies a fixed REST collector/transport and local private
+approval broker. All tests use mock HTTP and synthetic temporary stores.
+Actual rollout requires the separately reviewed dedicated identity,
+operator setup and a fresh authorization for any live merge.
+
+
+### Operator setup for the staged worker
+
+Do not reuse the existing `gh auth login` token. Independently create a
+dedicated GitHub App installation with access selected only for the exact
+registered public repositories; review permissions Administration read,
+Contents write, Pull requests read, Checks read, Commit statuses read,
+and Metadata read (required automatically) for the fixed API calls.
+Do not give the installation ruleset bypass. Installation tokens expire;
+the operator must supply/refresh a dedicated short-lived installation token
+out of band. The worker accepts both the classic opaque and newer stateless-format
+GitHub App installation tokens (the latter rolled out from April 2026).
+It bounds token length and characters but treats the token as opaque,
+never decodes JWT claims or trusts an embedded App ID as authorization.
+The live installation repository-scope and protection verification are
+still mandatory. Ordinary PAT/OAuth token formats are refused.
+See [GitHub's updated installation token format guidance](https://github.blog/changelog/2026-05-15-github-app-installation-tokens-per-request-override-header/). It checks the installation repository list exactly matches the
+configured registration. Initial implementation requires classic main
+branch protection with admins enforced, stale reviews dismissed when GitHub
+reviews are required, strict
+required checks named with positive app IDs, and explicitly configured
+PR-required protection. A sole-owner repository may configure zero GitHub
+reviewers, but the exact independent one-use human operator approval is
+still mandatory and its verified review count is bound to that approval.
+For a positive required count the worker checks valid current-head reviews.
+Unknown or null review policy, code owner or last-push review requirements,
+force pushes or deletion enabled are refused by this initial collector. It declines repositories with any rulesets, legacy status contexts,
+unknown rule visibility, merge queues, missing permissions or incomplete
+pagination. Do not loosen protections just to enable this capability.
+
+In a private 0700 `~/.config/faceboard/merge-v1` directory, the operator
+creates mode-0600 `policy.json` and `installation-token` containing only
+the dedicated short-lived installation token. Illustrative policy (not
+authorization):
+
+```json
+{"version":1,"repositories":["freddiefujiwara/faceboard-gemini"],"operatorReviewedNonBypass":true}
+```
+
+Only after provisioning and review, set `FACEBOARD_GITHUB_MERGE=1` in the
+service environment and use Google Search off. The operator CLI requires
+the same opt-in and private config. With the exact manually reviewed PR,
+the operator runs:
+
+```sh
+faceboard-merge-operator preflight freddiefujiwara/faceboard-gemini 29
+faceboard-merge-operator approve freddiefujiwara/faceboard-gemini 29 EXACT_HEAD_SHA EXACT_MAIN_SHA
+```
+
+Review the actual PR diff/approval independently. The approve command
+requires both matching SHA values and repeats the preflight. It creates a
+five-minute exact one-use approval in the private directory; it does not
+merge. Voice has no approve tool. After that, a fresh explicit utterance
+「faceboard-geminiのPR29をマージしてください」 can attempt the authorized
+merge once, only after two fresh preflight reads and durable consumption.
+A generic yes or unrelated confirmation is not enough. There is also a
+read-only voice preflight request. If failed, expired, unverified, or
+ambiguous, inspect the PR before any new approval; never retry blindly.
+
+Current verification is synthetic only. Test with a dedicated harmless
+test repository and an independently authorized exact PR before enabling
+on real work. Unset the feature flag to disable. No token or approval is
+created automatically, no branch protection is changed, and no merge
+was executed during development.
+
+### Exact prerequisites for the sole-owner repository
+
+For `freddiefujiwara/faceboard-gemini` on `main`, an operator may enable
+classic branch protection with Require a pull request before merging,
+zero required reviewers (sole-owner configuration only; the explicit
+stale-review flag may be false at count zero), no code-owner or most-recent-push review requirement, strict
+required status checks, the verified `test` job context from the Node CI
+workflow scoped to the actual GitHub Actions app (positive App ID), apply
+the protection to administrators, no bypass allowances, no force pushes,
+and no deletions. Do not select a check with an unrestricted source.
+The CI workflow name is Node CI, but its required check run name is
+`test`. Confirm the App identity from actual check-run metadata; never
+guess it. If a repository requires one or more GitHub reviews, retain
+that count and current-head approval requirement. The worker refuses
+unverified protection rather than treating missing reviews as zero.
+The out-of-band operator's exact SHA authorization always remains
+necessary, including in sole-owner mode. It is not a GitHub review.
+
+The dedicated GitHub App installation token must be limited to the
+explicit registered repository and the permissions above. Generate it
+out of band using the App private key/JWT on a trusted operator
+computer, requesting only the repository and permissions needed.
+Do not put the App private key or JWT into Faceboard, chat, shell history
+or repository. Write only the short-lived installation token directly to
+the existing mode-0600 private installation-token file, using a local
+secure input mechanism; refresh it out of band when expired. No token
+minting, permission elevation, or branch-protection mutation is
+implemented in the worker.
+
+Official GitHub documentation:
+- [Protected branch API](https://docs.github.com/en/rest/branches/branch-protection)
+- [Merge pull request API](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)
+- [Installation-token provisioning](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+
+The REST protection response must return a non-null
+`required_pull_request_reviews` object with the integer review count.
+The [GitHub API documents zero as a valid review count](https://docs.github.com/en/rest/branches/branch-protection).
+If the UI setting instead yields null, missing fields, or a 404 in the
+actual API, the collector refuses it; do not assume the UI proves the
+required-PR invariant. Read back the authoritative API before enabling.
