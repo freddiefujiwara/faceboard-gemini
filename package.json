@@ -19,6 +19,7 @@
     "echo-audio.mjs",
     "browser.mjs",
     "capabilities.mjs",
+    "gh-read.mjs",
     "bin",
     "README.md",
     "LICENSE",
@@ -27,7 +28,7 @@
     "interactions-gate.mjs"
   ],
   "scripts": {
-    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=timer.mjs --test-coverage-include=echo-audio.mjs --test-coverage-include=browser.mjs --test-coverage-include=capabilities.mjs --test-coverage-include=dev-jobs.mjs --test-coverage-include=interactions.mjs --test-coverage-include=interactions-gate.mjs test/*.test.mjs",
+    "test": "node --test --experimental-test-coverage --test-coverage-include=live.mjs --test-coverage-include=timer.mjs --test-coverage-include=echo-audio.mjs --test-coverage-include=browser.mjs --test-coverage-include=capabilities.mjs --test-coverage-include=gh-read.mjs --test-coverage-include=dev-jobs.mjs --test-coverage-include=interactions.mjs --test-coverage-include=interactions-gate.mjs test/*.test.mjs",
     "test:integration": "bash integration/test.sh"
   },
   "dependencies": {
