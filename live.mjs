@@ -272,6 +272,13 @@ export function displayClient({port=2525,fetchImpl=fetch,relay}={}){
       await request('/overlay',{buttons:kept,...(state==='calling'?{}:{caption:null,avatar:null})});
     },
     waitMic:signal=>relay?relay.waitMic(signal):new Promise(()=>{}),
+    // Captions are common-protocol events; overlay patch is the
+    // fallback for older faceboard without a relay connection.
+    async caption(text,{final=false,speaker='assistant',phraseId=null}={}){
+      if(relay?.caption({text,final,speaker,phraseId}))return;
+      await request('/overlay',{caption:text||null});
+    },
+    display:value=>{relay?.display(value);},
     browserIntent:(request,options)=>relay?relay.browserIntent(request,options)
       :Promise.reject(Object.assign(Error('faceboard_offline'),{code:'faceboard_offline'})),
     async status(state,text){
@@ -1184,7 +1191,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
           else {if(search)groundedTranscript=(next.startsWith(groundedTranscript)?next:(groundedTranscript.endsWith(next)?groundedTranscript:groundedTranscript+next)).slice(-16000);
           transcript=next.startsWith(transcript)?next:(transcript.endsWith(next)?transcript:transcript+next);}
           transcript=transcript.slice(-2000);
-          await client.patch({caption:caption(transcript)||null});
+          await (client.caption?client.caption(caption(transcript),{speaker:'user'}):client.patch({caption:caption(transcript)||null}));
           if(requestTurn.bargeDiscard){await client.patch({avatar:null,caption:'聞いています…'});return;}
         }
         for(const part of pendingTimerSpeech?[]:content.modelTurn?.parts??[]){

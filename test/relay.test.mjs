@@ -76,8 +76,8 @@ test('displayClient reports mic state to the relay and keeps ordinary buttons', 
   await client.mic('calling');
   assert.deepEqual(states, ['waiting', 'calling']);
   const patches = calls.filter(([url, body]) => body?.buttons);
-  assert.deepEqual(patches[0][1].buttons.map(b => b.id), ['yes', 'gemini-fresh-call']);
-  assert.deepEqual(patches[1][1].buttons.map(b => b.id), ['yes']);
+  assert.deepEqual(patches[0][1].buttons.map(b => b.id), ['yes', 'microphone', 'gemini-fresh-call']);
+  assert.deepEqual(patches[1][1].buttons.map(b => b.id), ['yes', 'microphone']);
   assert.equal((await client.waitMic()).id, 'microphone');
   assert.equal((await client.browserIntent({action: 'tabs'})).ok, true);
 });

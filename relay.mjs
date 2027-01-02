@@ -30,7 +30,7 @@ import {randomUUID} from 'node:crypto';
 
 const PROTOCOL = 1;
 
-function createRelay({kind = 'local', historyLimit = 1000} = {}) {
+function createRelay({kind = 'local', historyLimit = 1000, capabilities = null, onSettings = null} = {}) {
   if (!['local', 'remote'].includes(kind)) throw new Error('Invalid relay kind');
   const bootId = randomUUID();
   let faceboardSend = null;
@@ -41,9 +41,26 @@ function createRelay({kind = 'local', historyLimit = 1000} = {}) {
   const streamListeners = new Set();
 
   const micEnabled = kind === 'local';
+  // Capabilities declare what this connection can stream. Real-time
+  // voice captions need the voice session (local muse/gemini relay);
+  // Dot over the ze relay can stream text captions/status/progress.
+  // Duet (Slack, delayed) and Muse on iPhone (no inbound channel)
+  // do not declare captions. Provider settings are local-only and
+  // secrets are stored by the adapter, never echoed by the relay.
+  let declared = capabilities ?? (kind === 'remote'
+    ? {voice: false, captions: true, display: true, settings: null}
+    : {voice: true, captions: true, display: true, settings: null});
+  const publicCapabilities = () => ({
+    voice: kind === 'local' && declared.voice === true,
+    captions: declared.captions === true,
+    display: declared.display === true || declared.captions === true,
+    mic: micEnabled,
+    settings: kind === 'local' ? (declared.settings ?? null) : null,
+  });
   const status = () => ({
     ok: true, protocol: PROTOCOL, bootId, kind, micEnabled,
-    connected: !!faceboardSend, lastStreamSeq: streamSeq, lastDownSeq: downSeq,
+    connected: !!faceboardSend, capabilities: publicCapabilities(),
+    lastStreamSeq: streamSeq, lastDownSeq: downSeq,
     state: lastState,
   });
 
@@ -67,7 +84,8 @@ function createRelay({kind = 'local', historyLimit = 1000} = {}) {
     // faceboard side -------------------------------------------------
     attachFaceboard(send, after = 0) {
       faceboardSend = send;
-      send({type: 'relay', protocol: PROTOCOL, kind, micEnabled, bootId});
+      send({type: 'relay', protocol: PROTOCOL, kind, micEnabled, bootId,
+        capabilities: publicCapabilities()});
       for (const entry of downHistory) if (entry.downSeq > after) send(entry);
       publish({type: 'relay', event: 'attached', kind, micEnabled});
       return () => {
@@ -78,8 +96,30 @@ function createRelay({kind = 'local', historyLimit = 1000} = {}) {
     },
     fromFaceboard(message) {
       if (message?.state) lastState = message.state;
-      if (message?.type === 'hello' && message.state) lastState = message.state;
+      if (message?.type === 'settings') {
+        // Namespaced provider settings: hand values to the local
+        // adapter (which stores secrets) and publish keys only.
+        onSettings?.(message.namespace, message.values ?? {});
+        return publish({type: 'settings', namespace: message.namespace,
+          keys: Object.keys(message.values ?? {})});
+      }
       return publish(message);
+    },
+    setCapabilities(next) {
+      declared = next;
+      down({type: 'capabilities', capabilities: publicCapabilities()});
+    },
+    caption({text, final = false, speaker = 'assistant', phraseId = null} = {}) {
+      if (!publicCapabilities().captions || typeof text !== 'string') return false;
+      down({type: 'caption', text: text.slice(0, 500), final: final === true,
+        speaker: ['user', 'assistant'].includes(speaker) ? speaker : 'assistant',
+        phraseId});
+      return true;
+    },
+    display(display) {
+      if (!publicCapabilities().display || !display || typeof display !== 'object') return false;
+      down({type: 'display', ...display});
+      return true;
     },
     // controller side ------------------------------------------------
     submitIntent({id, actor, request} = {}) {
@@ -141,7 +181,7 @@ function sse(res) {
   };
 }
 
-export function createRelayServer({relay, kind = 'local', token = ''} = {}) {
+export function createRelayServer({relay, kind = 'local', token = '', heartbeatMs = 15000} = {}) {
   const core = relay ?? createRelay({kind});
   const authorized = req => !token || req.headers.authorization === 'Bearer ' + token;
   const server = createServer(async (req, res) => {
@@ -155,7 +195,7 @@ export function createRelayServer({relay, kind = 'local', token = ''} = {}) {
         const after = Number(url.searchParams.get('after') ?? '0') || 0;
         const send = sse(res);
         const detach = core.attachFaceboard(send, after);
-        const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, 15000);
+        const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, heartbeatMs);
         heartbeat.unref();
         res.on('close', () => { clearInterval(heartbeat); detach(); });
         return;
@@ -163,7 +203,7 @@ export function createRelayServer({relay, kind = 'local', token = ''} = {}) {
       if (req.method === 'POST' && route === '/faceboard/messages') {
         const message = await body(req);
         if (!message || typeof message !== 'object' || Array.isArray(message) ||
-            !['hello', 'accepted', 'result', 'event', 'mic', 'state'].includes(message.type)) {
+            !['hello', 'accepted', 'result', 'event', 'mic', 'state', 'settings'].includes(message.type)) {
           return json(res, 400, {error: 'invalid message'});
         }
         const entry = core.fromFaceboard(message);
@@ -183,12 +223,22 @@ export function createRelayServer({relay, kind = 'local', token = ''} = {}) {
         const after = Number(url.searchParams.get('after') ?? '0') || 0;
         const send = sse(res);
         const unsubscribe = core.subscribe(after, send);
-        const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, 15000);
+        const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, heartbeatMs);
         heartbeat.unref();
         res.on('close', () => { clearInterval(heartbeat); unsubscribe(); });
         return;
       }
       if (req.method === 'GET' && route === '/state') return json(res, 200, core.status());
+      if (req.method === 'POST' && route === '/caption') {
+        const input = await body(req);
+        if (!core.caption(input ?? {})) return json(res, 400, {error: 'captions unavailable'});
+        return json(res, 202, {ok: true});
+      }
+      if (req.method === 'POST' && route === '/display') {
+        const input = await body(req);
+        if (!core.display(input)) return json(res, 400, {error: 'display unavailable'});
+        return json(res, 202, {ok: true});
+      }
       if (req.method === 'POST' && route === '/mic-state') {
         const input = await body(req);
         if (!core.micState(input?.state)) return json(res, 400, {error: 'invalid mic state'});
@@ -220,10 +270,9 @@ export function createRelayServer({relay, kind = 'local', token = ''} = {}) {
   };
 }
 
-
 // Adapter-facing wrapper: microphone presses and browser intents.
-export function createLocalRelay({port=DEFAULT_RELAY_PORT,host=DEFAULT_RELAY_HOST,token=''}={}){
-  const app=createRelayServer({kind:'local',token});
+export function createLocalRelay({port=DEFAULT_RELAY_PORT,host=DEFAULT_RELAY_HOST,token='',capabilities=null,onSettings=null}={}){
+  const app=createRelayServer({relay:createRelay({kind:'local',capabilities,onSettings}),token});
   const relay=app.relay;
   const micQueue=[];const micWaiters=[];
   const results=new Map();
@@ -242,6 +291,9 @@ export function createLocalRelay({port=DEFAULT_RELAY_PORT,host=DEFAULT_RELAY_HOS
     close:()=>app.close(),
     status:()=>relay.status(),
     micState:state=>relay.micState(state),
+    caption:value=>relay.caption(value),
+    display:value=>relay.display(value),
+    setCapabilities:value=>relay.setCapabilities(value),
     waitMic(signal){
       if(micQueue.length)return Promise.resolve(micQueue.shift());
       return new Promise((resolve,reject)=>{
