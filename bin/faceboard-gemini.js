@@ -25,7 +25,7 @@ try{
   const grounded=!search&&!call&&browserAvailable()&&process.env.FACEBOARD_PUBLIC_GROUNDED_SEARCH==='1';
   if(search||grounded)searchDisplay=createSearchDisplay();
   const groundedLookup=grounded?createPublicGrounding({key:apiKey,display:searchDisplay}):undefined;
-  // Local relay: faceboard dials http://127.0.0.1:8787 (override with
+  // Local relay: faceboard dials http://127.0.0.1:8788 (override with
   // FACEBOARD_RELAY_PORT). The microphone is managed by this relay.
   // Provider-specific settings stay in this adapter: faceboard only
   // renders the declared schema. Secrets are stored here (mode 0600)
@@ -62,7 +62,7 @@ try{
         note:'次に話すときも、前の続きから話せます。オフにすると覚えません（以前の記憶は消えません）。',
         value:true},
     ]}});
-  relay=createLocalRelay({port:Number(process.env.FACEBOARD_RELAY_PORT??8787),
+  relay=createLocalRelay({port:Number(process.env.FACEBOARD_RELAY_PORT??8788),
     token:process.env.FACEBOARD_RELAY_TOKEN??'',
     capabilities:declareCapabilities(),
     onSettings:(namespace,values)=>{

@@ -1,6 +1,6 @@
 // Embedded local relay: faceboard-gemini is a local server that uses
 // the faceboard-relay protocol kernel internally. faceboard dials
-// http://127.0.0.1:8787 and stays connected; this adapter is the
+// http://127.0.0.1:8788 and stays connected; this adapter is the
 // controller (voice + microphone management only). The same envelope
 // runs over https to the ze relay for Dot. Keep in sync with
 // faceboard-relay (PROTOCOL.md); once faceboard-relay is on npm this
@@ -173,7 +173,7 @@ function createRelay({kind = 'local', historyLimit = 1000, capabilities = null, 
   };
 }
 
-export const DEFAULT_RELAY_PORT = 8787;
+export const DEFAULT_RELAY_PORT = 8788;
 export const DEFAULT_RELAY_HOST = '127.0.0.1';
 
 const MAX_BODY = 65536;
