@@ -263,6 +263,11 @@ export function displayClient({port=2525,fetchImpl=fetch,relay}={}){
       relay?.micState(state==='calling'?'calling':state==='connecting'?'connecting':'waiting');
       const {buttons}=await request('/overlay');
       const kept=buttons.filter(b=>!['microphone','mic','gemini-fresh-call'].includes(b.id)&&b.icon!=='microphone');
+      // Compatibility: older faceboard shows this registration;
+      // current faceboard strips it and manages the button itself
+      // through the relay. Presses arrive via overlay wait or relay.
+      if(state==='idle')kept.push({id:'microphone',label:'マイク',icon:'microphone',enabled});
+      if(state==='calling')kept.push({id:'microphone',label:'×',enabled});
       if(state==='idle'&&rememberCalls)kept.push({id:'gemini-fresh-call',label:'新規（記憶消去）',enabled});
       await request('/overlay',{buttons:kept,...(state==='calling'?{}:{caption:null,avatar:null})});
     },

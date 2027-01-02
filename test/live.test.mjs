@@ -96,9 +96,8 @@ test('display client retains non-voice controls and posts only to local API',asy
     calls.push({url,...opts});const payload=url.endsWith('/overlay')?{buttons:[{id:'other',label:'other',enabled:true},{id:'mic',icon:'microphone'}]}:url.endsWith('/state')?{screen:{id:'s'}}:{ok:true};
     return {ok:true,json:async()=>payload};}});
   await client.mic('idle');await client.mic('calling',false);await client.mic('none');
-  // The microphone is managed by the local relay, not the overlay.
-  assert.deepEqual(JSON.parse(calls[1].body),{buttons:[{id:'other',label:'other',enabled:true}],caption:null,avatar:null});
-  assert.deepEqual(JSON.parse(calls[3].body).buttons,[{id:'other',label:'other',enabled:true}]);assert.equal('caption' in JSON.parse(calls[3].body),false);
+  assert.deepEqual(JSON.parse(calls[1].body),{buttons:[{id:'other',label:'other',enabled:true},{id:'microphone',label:'マイク',icon:'microphone',enabled:true}],caption:null,avatar:null});
+  assert.equal(JSON.parse(calls[3].body).buttons[1].label,'×');assert.equal('caption' in JSON.parse(calls[3].body),false);
   assert.equal(JSON.parse(calls[5].body).buttons.length,1);
   await client.status('idle','待機中');assert.deepEqual(JSON.parse(calls[7].body),{id:'s',face:{state:'idle'},caption:'待機中'});
   await client.patch({caption:'test'});await client.wait(new AbortController().signal);assert.ok(calls.every(c=>c.url.startsWith('http://127.0.0.1:1234/')));
