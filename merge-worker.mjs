@@ -72,7 +72,13 @@ export function snapshotCollector({request,repositories}){
   if(!Array.isArray(reviews)||reviews.some(x=>!Number.isSafeInteger(x.id)||!Number.isSafeInteger(x.user?.id)))throw Error('Review metadata unavailable');
   for(const review of [...reviews].sort((a,b)=>a.id-b.id))if(['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(review.state))latest.set(review.user.id,review);
   const qualified=[...latest.values()].filter(x=>x.state==='APPROVED'&&x.commit_id===pr.head.sha&&x.user.id!==pr.user?.id);
-  const approved=Number.isSafeInteger(r?.required_approving_review_count)&&r.required_approving_review_count>=1&&qualified.length>=r.required_approving_review_count&&![...latest.values()].some(x=>x.state==='CHANGES_REQUESTED');
+  const count=r?.required_approving_review_count;
+  // GitHub explicitly supports 0 reviewers while requiring a PR.
+  // Missing/null protection or absent flags are not the zero-review policy.
+  const reviewPolicy=Number.isInteger(count)&&count>=0&&count<=6&&(count===0?typeof r?.dismiss_stale_reviews==='boolean':r?.dismiss_stale_reviews===true)&&r?.require_code_owner_reviews===false&&r?.require_last_push_approval===false;
+  const noChangesRequested=![...latest.values()].some(x=>x.state==='CHANGES_REQUESTED');
+  const approved=reviewPolicy&&count>0&&qualified.length>=count&&noChangesRequested;
+  const ownerOnly=reviewPolicy&&count===0&&noChangesRequested;
   const required=Array.isArray(checks?.checks)?checks.checks.map(x=>({context:x.context,appId:x.app_id})):[];
   // Legacy contexts without a pinned App identity and any ruleset/queue
   // need a richer collector; the initial deployment refuses them.
@@ -82,8 +88,8 @@ export function snapshotCollector({request,repositories}){
   const fullRuns=Array.isArray(runs?.check_runs)&&runs.total_count===runs.check_runs.length;
   const noLegacy=Array.isArray(legacy?.statuses)&&legacy.statuses.length===0&&legacy.total_count===0;
   const contexts=checks?.contexts,contextAgreement=Array.isArray(contexts)&&contexts.length===required.length&&contexts.every(c=>required.some(x=>x.context===c));
-  return {repository:repo.full_name,number:pr.number,visibility:repo.private===false&&repo.visibility==='public'?'PUBLIC':'OTHER',headSha:pr.head.sha,baseSha:pr.base.sha,currentBaseSha:branch?.commit?.sha,baseRef:pr.base.ref,state:pr.state==='open'?'OPEN':'OTHER',draft:pr.draft,mergeable:pr.mergeable===true?'MERGEABLE':'OTHER',mergeState:pr.mergeable_state==='clean'?'CLEAN':'OTHER',reviewDecision:approved?'APPROVED':'OTHER',reviewedHeadSha:approved?pr.head.sha:null,
-   rulesVerified:noRules&&noReviewBypass&&branch.protected===true&&protection?.enforce_admins?.enabled===true&&r?.dismiss_stale_reviews===true&&contextAgreement&&fullRuns&&noLegacy,
+  return {repository:repo.full_name,number:pr.number,visibility:repo.private===false&&repo.visibility==='public'?'PUBLIC':'OTHER',headSha:pr.head.sha,baseSha:pr.base.sha,currentBaseSha:branch?.commit?.sha,baseRef:pr.base.ref,state:pr.state==='open'?'OPEN':'OTHER',draft:pr.draft,mergeable:pr.mergeable===true?'MERGEABLE':'OTHER',mergeState:pr.mergeable_state==='clean'?'CLEAN':'OTHER',reviewDecision:approved?'APPROVED':ownerOnly?'OWNER_APPROVAL_REQUIRED':'OTHER',reviewedHeadSha:approved?pr.head.sha:null,pullRequestRequired:reviewPolicy,requiredReviewCount:reviewPolicy?count:null,
+   rulesVerified:noRules&&noReviewBypass&&branch.protected===true&&protection?.enforce_admins?.enabled===true&&reviewPolicy&&protection?.allow_force_pushes?.enabled===false&&protection?.allow_deletions?.enabled===false&&contextAgreement&&fullRuns&&noLegacy,
    strictChecks:checks?.strict===true,noBypassActor:noRules&&noReviewBypass&&protection?.enforce_admins?.enabled===true,mergeQueue:noRules?false:true,squashAllowed:repo.allow_squash_merge===true,
    requiredChecks:required,checks:fullRuns&&noLegacy?runs.check_runs.map(x=>({context:x.name,appId:x.app?.id,headSha:x.head_sha,status:x.status?.toUpperCase(),conclusion:x.conclusion?.toUpperCase()})):[]};
  };
@@ -106,10 +112,10 @@ export function operatorBroker({dir,now=Date.now}){
    const t={repository:pre.repository,number:pre.number};ensure();
    const previous=load(t);
    if(previous){if(!/^[0-9a-f]{32}$/.test(previous.nonce))throw Error('Approval unavailable');try{readPrivate(marker(previous.nonce),64);}catch(e){if(e.code==='ENOENT'&&previous.expiresAt>now())throw Error('Unconsumed approval exists');if(e.code!=='ENOENT')throw e;}}
-   const a={version:1,action:'merge',...t,headSha:expectedHead,baseSha:expectedBase,method:'squash',nonce:randomBytes(16).toString('hex'),expiresAt:now()+5*60*1000};
+   const a={version:1,action:'merge',...t,headSha:expectedHead,baseSha:expectedBase,method:'squash',requiredReviewCount:pre.requiredReviewCount,nonce:randomBytes(16).toString('hex'),expiresAt:now()+5*60*1000};
    const temp=path.join(approvals,'.tmp-'+randomBytes(16).toString('hex'));
    try{writeFileSync(temp,JSON.stringify(a)+'\n',{mode:0o600,flag:'wx',flush:true});renameSync(temp,file(t));syncDir(approvals);}finally{try{unlinkSync(temp);}catch{}}
-   return {ok:true,repository:t.repository,number:t.number,headSha:expectedHead,baseSha:expectedBase,expiresAt:a.expiresAt};
+   return {ok:true,repository:t.repository,number:t.number,headSha:expectedHead,baseSha:expectedBase,requiredReviewCount:a.requiredReviewCount,expiresAt:a.expiresAt};
   }
  };
 }

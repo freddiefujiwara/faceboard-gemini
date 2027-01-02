@@ -33,12 +33,16 @@ export function evaluateMergeSnapshot(target,snapshot){
  if(snapshot.repository!==target.repository||snapshot.number!==target.number||snapshot.visibility!=='PUBLIC')deny.push('repository_mismatch_or_nonpublic');
  if(!shaValid(snapshot.headSha)||!shaValid(snapshot.baseSha)||snapshot.baseRef!=='main'||snapshot.baseSha!==snapshot.currentBaseSha)deny.push('stale_or_invalid_head_base');
  if(snapshot.state!=='OPEN'||snapshot.draft!==false||snapshot.mergeable!=='MERGEABLE'||snapshot.mergeState!=='CLEAN')deny.push('not_open_ready_clean');
- if(snapshot.reviewDecision!=='APPROVED'||snapshot.reviewedHeadSha!==snapshot.headSha)deny.push('current_head_review_missing');
+ const reviewCount=snapshot.requiredReviewCount;
+ // Zero reviews is allowed only for an explicitly verified PR-required
+ // classic protection object. Preflight remains a candidate, not approval.
+ if(snapshot.pullRequestRequired!==true||!Number.isInteger(reviewCount)||reviewCount<0||reviewCount>6)deny.push('pull_request_policy_unverified');
+ else if(reviewCount===0?snapshot.reviewDecision!=='OWNER_APPROVAL_REQUIRED':snapshot.reviewDecision!=='APPROVED'||snapshot.reviewedHeadSha!==snapshot.headSha)deny.push('current_head_review_missing');
  // A dedicated no-bypass actor and verified enforced branch/ruleset policy are
  // independently provisioned; a broad existing gh token cannot prove these.
  if(snapshot.rulesVerified!==true||snapshot.strictChecks!==true||snapshot.noBypassActor!==true||snapshot.mergeQueue!==false||snapshot.squashAllowed!==true)deny.push('enforced_policy_unverified');
  if(!allChecks(snapshot.requiredChecks,snapshot.checks,snapshot.headSha))deny.push('required_or_relevant_check_not_successful');
- return {ok:true,eligible:deny.length===0,repository:target.repository,number:target.number,headSha:shaValid(snapshot.headSha)?snapshot.headSha:null,baseSha:shaValid(snapshot.baseSha)?snapshot.baseSha:null,blockers:deny,merged:false};
+ return {ok:true,eligible:deny.length===0,repository:target.repository,number:target.number,headSha:shaValid(snapshot.headSha)?snapshot.headSha:null,baseSha:shaValid(snapshot.baseSha)?snapshot.baseSha:null,requiredReviewCount:Number.isInteger(reviewCount)&&reviewCount>=0&&reviewCount<=6?reviewCount:null,operatorApprovalRequired:true,blockers:deny,merged:false};
 }
 export function mergePreflightClient({enabled=()=>false,registered=()=>new Set(),collect}={}){
  return {
@@ -52,12 +56,12 @@ export function mergePreflightClient({enabled=()=>false,registered=()=>new Set()
 // A trusted future operator broker must acquire the approval out of band,
 // securely consume its nonce before mutation, and re-run the preflight.
 export function approvalMatches(approval,preflight,now=Date.now()){
- return keys(approval,['version','action','repository','number','headSha','baseSha','method','nonce','expiresAt'])&&
+ return keys(approval,['version','action','repository','number','headSha','baseSha','method','nonce','expiresAt','requiredReviewCount'])&&
   approval.version===1&&approval.action==='merge'&&approval.method==='squash'&&
   nonceValid(approval.nonce)&&Number.isSafeInteger(now)&&Number.isSafeInteger(approval.expiresAt)&&approval.expiresAt>now&&approval.expiresAt-now<=600000&&
   preflight?.eligible===true&&preflight.merged===false&&Array.isArray(preflight.blockers)&&preflight.blockers.length===0&&
   repoValid(approval.repository)&&prValid(approval.number)&&shaValid(approval.headSha)&&shaValid(approval.baseSha)&&
-  approval.repository===preflight.repository&&approval.number===preflight.number&&approval.headSha===preflight.headSha&&approval.baseSha===preflight.baseSha;
+  approval.repository===preflight.repository&&approval.number===preflight.number&&approval.headSha===preflight.headSha&&approval.baseSha===preflight.baseSha&&Number.isInteger(approval.requiredReviewCount)&&approval.requiredReviewCount>=0&&approval.requiredReviewCount<=6&&approval.requiredReviewCount===preflight.requiredReviewCount;
 }
 
 // Test-only executor protocol: there is intentionally no live transport,

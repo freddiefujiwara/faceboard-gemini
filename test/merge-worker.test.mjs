@@ -7,7 +7,7 @@ import {fixedRest,mergeWorker,permitMergeExecute} from '../merge-worker.mjs';
 import {capabilityClient,permitLocalRequest,declarationsFor} from '../capabilities.mjs';
 import {toolResponse} from '../live.mjs';
 const repository='freddiefujiwara/faceboard-gemini',target={repository,number:29},head='a'.repeat(40),base='b'.repeat(40),mergedSha='c'.repeat(40),root='/repos/'+repository;
-function fakeGitHub({badRules=false,failMutation=false}={}){
+function fakeGitHub({badRules=false,failMutation=false,reviewCount=1,noProtection=false,missingReviewPolicy=false,force=false,codeowners=false,dismissStale=true}={}){
  const calls=[];let merged=false;
  const fetchImpl=async(url,o)=>{
   const p=url.replace('https://api.github.com','');calls.push({p,method:o.method,body:o.body});
@@ -18,10 +18,10 @@ function fakeGitHub({badRules=false,failMutation=false}={}){
    [root]:{full_name:repository,private:false,visibility:'public',allow_squash_merge:true},
    [root+'/pulls/29']:pr,
    [root+'/branches/main']:{protected:true,commit:{sha:base}},
-   [root+'/branches/main/protection']:{enforce_admins:{enabled:true},required_status_checks:{strict:true,contexts:['Node CI'],checks:[{context:'Node CI',app_id:42}]},required_pull_request_reviews:{dismiss_stale_reviews:true,required_approving_review_count:1}},
+   [root+'/branches/main/protection']:{enforce_admins:{enabled:true},required_status_checks:{strict:true,contexts:['Node CI'],checks:[{context:'Node CI',app_id:42}]},allow_force_pushes:{enabled:force},allow_deletions:{enabled:false},required_pull_request_reviews:noProtection?null:{dismiss_stale_reviews:dismissStale,required_approving_review_count:reviewCount,require_code_owner_reviews:codeowners,...(!missingReviewPolicy?{require_last_push_approval:false}:{})}},
    [root+'/rulesets?includes_parents=true&per_page=100']:badRules?[{id:1}]:[],
    [root+'/rules/branches/main']:[],
-   [root+'/pulls/29/reviews?per_page=100']:[{id:10,user:{id:2},state:'APPROVED',commit_id:head}],
+   [root+'/pulls/29/reviews?per_page=100']:reviewCount===0?[]:[{id:10,user:{id:2},state:'APPROVED',commit_id:head}],
    [root+'/commits/'+head+'/check-runs?filter=latest&per_page=100']:{total_count:1,check_runs:[{name:'Node CI',app:{id:42},head_sha:head,status:'completed',conclusion:'success'}]},
    [root+'/commits/'+head+'/status']:{total_count:0,statuses:[]}
   };
@@ -85,4 +85,28 @@ test('voice entry point exposes no approve, requires exact imperative, search di
  assert.equal((await invoke('merge_approved_pr','faceboard-gemini PR29をマージしてください')).result.ok,true);
  assert.ok((await invoke('merge_approved_pr','faceboard-gemini PR29をマージしてください',true)).error);
  assert.deepEqual(calls,['preflight','execute']);
+});
+test('sole-owner repository: zero required GitHub reviews still requires exact operator approval and consumes it once',async()=>{
+ const dir=await mkdtemp(path.join(tmpdir(),'faceboard-merge-worker-'));
+ try{
+  const {fetchImpl,calls}=fakeGitHub({reviewCount:0,dismissStale:false});
+  const w=mergeWorker({enabled:()=>true,load:()=>({dir,repositories:new Set([repository]),token:'synthetic'}),fetchImpl,now:()=>1000});
+  const p=await w.preflight(target);assert.equal(p.eligible,true);assert.equal(p.requiredReviewCount,0);assert.equal(p.operatorApprovalRequired,true);
+  assert.equal((await w.execute(target)).ok,false);assert.equal(calls.filter(x=>x.method==='PUT').length,0);
+  const approval=await w.approve(target,head,base);assert.equal(approval.requiredReviewCount,0);
+  assert.equal((await w.execute(target)).status,'remote_merge_verified');
+  assert.equal((await w.execute(target)).ok,false);assert.equal(calls.filter(x=>x.method==='PUT').length,1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+test('no PR-required protection, unknown review policy, force permission or unsupported review policy fail closed',async()=>{
+ const dir=await mkdtemp(path.join(tmpdir(),'faceboard-merge-worker-'));
+ try{
+  for(const opts of [{noProtection:true},{missingReviewPolicy:true},{force:true},{codeowners:true},{reviewCount:null},{reviewCount:7},{reviewCount:1,dismissStale:false}]){
+   const {fetchImpl,calls}=fakeGitHub({reviewCount:0,...opts});
+   const w=mergeWorker({enabled:()=>true,load:()=>({dir,repositories:new Set([repository]),token:'synthetic'}),fetchImpl});
+   assert.equal((await w.preflight(target)).eligible,false,JSON.stringify(opts));
+   await assert.rejects(w.approve(target,head,base),/mismatch/);
+   assert.equal((await w.execute(target)).ok,false);assert.equal(calls.some(x=>x.method==='PUT'),false);
+  }
+ }finally{await rm(dir,{recursive:true,force:true});}
 });
