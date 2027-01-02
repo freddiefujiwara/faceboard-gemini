@@ -571,3 +571,114 @@ not implement those capabilities.
 Tests use synthetic worker responses, exercise ending a call and querying
 the accepted job through a new client and the same persisted index, and
 never contact a real worker or third-party service.
+
+## Optional merge-only capability (separate operator approval required)
+
+This is a staged opt-in worker candidate. It is disabled by default and
+requires separate operator provisioning before voice merge tools appear. It is separate from read-only GitHub inspection and the
+one-use approved development worker. The existing ordinary `gh` login
+is not sufficient evidence that its principal lacks admin/ruleset bypass.
+No live credential, real network request or merge was used in tests.
+
+The operator must separately provision and review a least-privilege
+merge identity for exactly the registered public repositories. It must
+have no branch/ruleset bypass, no force/admin permission, and must be
+subject to server-enforced approvals and strict required checks. Verify
+actual applicable branch protection and rulesets (including inherited
+rules, app identities, exception actors and merge queue). If they cannot
+be verified, the operation is unavailable. A general-purpose owner/admin
+token is not an acceptable substitute.
+
+The staged protocol is:
+
+1. On a fresh explicit request naming registered repo and exact numeric
+   PR, e.g. 「faceboard-gemini PR29 マージできるか確認して」, independently
+   collect current repo visibility, PR number, exact head/base SHA,
+   target main, open/non-draft/mergeable/CLEAN state, current-head review
+   approval and strict applicable check policies. This scaffold requires
+   every relevant check to be completed successfully on that exact head
+   and app identities to match all required contexts. Missing, skipped,
+   neutral, stale, ambiguous and pending checks fail closed. It rejects
+   merge queues and unverified/no-bypass policy as well.
+2. Show the exact repository, PR number, head SHA, base SHA and fixed
+   squash method to the human operator. The operator, not the model,
+   creates a private one-use approval binding those exact fields, action
+   merge, version, random 128-bit nonce, and short expiration (at most
+   ten minutes). `approvalMatches` validates scope only. It neither
+   authenticates a human nor records/consumes an approval. A future
+   trusted local broker must own that process, protect the approval
+   from model/ordinary helper writes, lock against concurrent use and
+   durably consume the nonce before the mutation. Never reuse the
+   development worker approval or a generic chat confirmation.
+3. Immediately re-fetch and re-check every prerequisite and exact SHA.
+   For the future reviewed executor, use only the dedicated no-bypass
+   credential to request the fixed repository's exact PR merge, with
+   the expected head SHA and fixed squash method. Prefer a direct
+   fixed-purpose REST merge request (no generic model-supplied API
+   path or arguments); ordinary CLI merge behavior can enqueue or
+   enable automatic merging on some branches. Server rules must
+   enforce the same safety prerequisites at mutation time. Never
+   enable auto-merge, enqueue, bypass, force, change branch protection,
+   create commits, delete branches, publish releases or deploy.
+4. Verify actual merge result and remote PR state. On incomplete,
+   failed or ambiguous response, stop; inspect status by exact PR
+   number without resubmitting. A successful preflight never means
+   merged, and a consumed approval is not reusable.
+
+The module now supplies a fixed REST collector/transport and local private
+approval broker. All tests use mock HTTP and synthetic temporary stores.
+Actual rollout requires the separately reviewed dedicated identity,
+operator setup and a fresh authorization for any live merge.
+
+
+### Operator setup for the staged worker
+
+Do not reuse the existing `gh auth login` token. Independently create a
+dedicated GitHub App installation with access selected only for the exact
+registered public repositories; review permissions Administration read,
+Contents write and Pull requests read as needed for the fixed API calls.
+Do not give the installation ruleset bypass. Installation tokens expire;
+the operator must supply/refresh a dedicated short-lived installation token
+out of band. The worker intentionally refuses ordinary PAT/OAuth token
+formats. It checks the installation repository list exactly matches the
+configured registration. Initial implementation requires classic main
+branch protection with admins enforced, stale reviews dismissed, strict
+required checks named with positive app IDs and at least one required
+review. It declines repositories with any rulesets, legacy status contexts,
+unknown rule visibility, merge queues, missing permissions or incomplete
+pagination. Do not loosen protections just to enable this capability.
+
+In a private 0700 `~/.config/faceboard/merge-v1` directory, the operator
+creates mode-0600 `policy.json` and `installation-token` containing only
+the dedicated short-lived installation token. Illustrative policy (not
+authorization):
+
+```json
+{"version":1,"repositories":["freddiefujiwara/faceboard-gemini"],"operatorReviewedNonBypass":true}
+```
+
+Only after provisioning and review, set `FACEBOARD_GITHUB_MERGE=1` in the
+service environment and use Google Search off. The operator CLI requires
+the same opt-in and private config. With the exact manually reviewed PR,
+the operator runs:
+
+```sh
+faceboard-merge-operator preflight freddiefujiwara/faceboard-gemini 29
+faceboard-merge-operator approve freddiefujiwara/faceboard-gemini 29 EXACT_HEAD_SHA EXACT_MAIN_SHA
+```
+
+Review the actual PR diff/approval independently. The approve command
+requires both matching SHA values and repeats the preflight. It creates a
+five-minute exact one-use approval in the private directory; it does not
+merge. Voice has no approve tool. After that, a fresh explicit utterance
+「faceboard-geminiのPR29をマージしてください」 can attempt the authorized
+merge once, only after two fresh preflight reads and durable consumption.
+A generic yes or unrelated confirmation is not enough. There is also a
+read-only voice preflight request. If failed, expired, unverified, or
+ambiguous, inspect the PR before any new approval; never retry blindly.
+
+Current verification is synthetic only. Test with a dedicated harmless
+test repository and an independently authorized exact PR before enabling
+on real work. Unset the feature flag to disable. No token or approval is
+created automatically, no branch protection is changed, and no merge
+was executed during development.
