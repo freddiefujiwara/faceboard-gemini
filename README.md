@@ -6,6 +6,19 @@ It opens Google Gemini Live only when you press the microphone.
 It uses the Linux PulseAudio-compatible audio interface (PipeWire works).
 The microphone and speaker must work. Install `pulseaudio-utils` if needed.
 
+## Local relay
+
+This adapter is a local server that embeds the faceboard-relay
+protocol kernel (`relay.mjs`). Faceboard dials
+`http://127.0.0.1:8787` and stays connected; the microphone button
+is managed by this local relay, and browser operation intents use
+the same envelope (intent, acceptance number, result, state flow)
+as Dot over https to the ze relay. Override the port with
+`FACEBOARD_RELAY_PORT`; set `FACEBOARD_RELAY_TOKEN` to require a
+bearer token. Only one local relay (Muse or Gemini) should listen
+at a time. Once faceboard-relay is published to npm, the embedded
+copy becomes a dependency.
+
 ## Setup
 
 Start Faceboard 1.0.14 or later. Install this package in a separate user-level npm directory.
