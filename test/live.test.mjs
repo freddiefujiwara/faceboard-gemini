@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {setupMessage,socketURL,audioMessage,caption,audible,toolResponse,media,displayClient,runCall,runProvider} from '../live.mjs';
+import {setupMessage,socketURL,audioMessage,caption,audible,toolResponse,media,displayClient,runCall,runProvider,createPressWaiter} from '../live.mjs';
 const tick=()=>delay(1);
 const until=async predicate=>{for(let i=0;i<500;i++){if(predicate())return;await tick();}throw Error('Timeout');};
 const loud=Buffer.from([0,16,0,16]);
@@ -103,6 +103,20 @@ test('display client retains non-voice controls and posts only to local API',asy
   await client.patch({caption:'test'});await client.wait(new AbortController().signal);assert.ok(calls.every(c=>c.url.startsWith('http://127.0.0.1:1234/')));
   await assert.rejects(displayClient({fetchImpl:async()=>({ok:false})}).overlay(),/failed/);
 });
+
+test('press waiter reuses one mic waiter across overlay polls (no leaked waiters)',async()=>{
+  let micWaits=0,resolveMic;const signal=new AbortController().signal;
+  let polls=0;const client={wait:async()=>++polls<=5?{}:new Promise(()=>{}),waitMic:()=>{micWaits++;return new Promise(resolve=>resolveMic=resolve);}};
+  const waitPress=createPressWaiter(client);
+  for(let i=0;i<5;i++)assert.deepEqual(await waitPress(signal),{});
+  assert.equal(micWaits,1);
+  resolveMic({id:'microphone'});
+  assert.deepEqual(await waitPress(signal),{id:'microphone'});
+  // After consumption a fresh waiter is created for the next press.
+  const next=waitPress(signal);assert.equal(micWaits,2);
+  resolveMic({id:'microphone'});assert.deepEqual(await next,{id:'microphone'});
+});
+
 test('persistent provider waits before opening a call and handles the close button',async()=>{
   const ctrl=new AbortController();let pressing=false,callStarted=false,closed=false;const events=[];
   const client={status:async(...x)=>events.push(x),mic:async(...x)=>events.push(x),patch:async()=>{},overlay:async()=>({buttons:[{id:'microphone'}]}),

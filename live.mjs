@@ -1559,6 +1559,24 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
   }
   return outcome;
 }
+// One microphone waiter is reused across overlay long-polls. Creating a
+// fresh waitMic per poll leaks waiters: a press is consumed by the oldest
+// leaked waiter and never reaches the current loop, so the button looks
+// dead. A resolved press is buffered until a loop consumes it.
+export function createPressWaiter(client){
+  let micPress=null,micReady=null;
+  return async signal=>{
+    if(micReady){const press=micReady;micReady=null;micPress=null;return press;}
+    if(!micPress){
+      const pending=client.waitMic?client.waitMic(signal):new Promise(()=>{});
+      micPress=pending.then(press=>{micReady=press;return press;},
+        error=>{micPress=null;throw error;});
+    }
+    const press=await Promise.race([client.wait(signal),micPress]);
+    if(micReady===press){micReady=null;micPress=null;}
+    return press;
+  };
+}
 export async function runProvider({key,client=displayClient(),signal,call=runCall,sleep=delay,retryMs=500,reportUsage=()=>{},search=false,searchDisplay,groundedLookup,local=capabilityClient(),reportApprovedGate=()=>{},reportApprovedWire=()=>{},reportDisplay=()=>{},timer,connectionMs,bargeIn=false,rememberCalls=false,callMemory=rememberCalls?createRecentCallMemory():undefined}){
   // Validate locally without a network call. The provider is idle until an
   // explicit microphone/physical-button press POSTs the existing overlay action.
@@ -1571,6 +1589,7 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
   const pausedMemory=memory?{snapshot:()=>[],add:()=>undefined,saveExplicit:()=>false,explicitSnapshot:()=>[],discardAssistant:()=>{},clear:()=>memory.clear()}:undefined;
   const memoryReport=code=>{try{reportDisplay(code);}catch{/* Diagnostic only. */}};
   if(memory)memoryReport('call-memory-enabled');
+  const waitPress=createPressWaiter(client);
   while(!signal.aborted){
     let controller;
     try{
@@ -1584,7 +1603,7 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
       }
       let press;
       while(!signal.aborted){
-        press=await Promise.race([client.wait(signal),client.waitMic?client.waitMic(signal):new Promise(()=>{})]);
+        press=await waitPress(signal);
         if(press.id==='microphone')break;
         if(memory&&!preference.supported&&press.id==='gemini-fresh-call'){
           memory.clear();memoryReport('call-memory-cleared-ui');break;
@@ -1609,7 +1628,7 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
       // One long-poll at a time; don't race independent waiters across calls.
       const ending=(async()=>{
         while(!callSignal.aborted){
-          const pressed=await Promise.race([client.wait(callSignal),client.waitMic?client.waitMic(callSignal):new Promise(()=>{})]);
+          const pressed=await waitPress(callSignal);
           if(pressed.id==='microphone'){controller.abort();return;}
         }
       })().catch(()=>controller.abort());

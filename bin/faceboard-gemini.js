@@ -33,6 +33,18 @@ try{
   const settingsFile=path.join(root,'faceboard','gemini-settings.json');
   let providerSettings={};
   try{providerSettings=JSON.parse(fs.readFileSync(settingsFile,'utf8'));}catch{}
+  // Migrate the legacy key file into relay settings once, so the
+  // settings screen shows it as configured. An existing relay value
+  // wins, reruns are harmless, and the value is never logged.
+  if(!providerSettings.apiKey&&apiKey){
+    providerSettings={...providerSettings,apiKey};
+    try{
+      fs.mkdirSync(path.dirname(settingsFile),{recursive:true,mode:0o700});
+      fs.writeFileSync(settingsFile,JSON.stringify(providerSettings),{mode:0o600});
+      fs.chmodSync(settingsFile,0o600);
+      console.info('gemini-settings migrated');
+    }catch{console.info('gemini-settings migration unavailable');}
+  }
   const declareCapabilities=()=>({
     voice:true,captions:true,display:true,
     settings:{namespace:'gemini',fields:[
