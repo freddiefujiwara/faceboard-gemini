@@ -19,6 +19,7 @@
     "timer.mjs",
     "echo-audio.mjs",
     "barge-in.mjs",
+    "call-memory-store.mjs",
     "browser.mjs",
     "capabilities.mjs",
     "gh-read.mjs",

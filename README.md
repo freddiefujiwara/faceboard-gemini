@@ -82,7 +82,7 @@ clarifications, tool calls/results, approvals, provider handles, unfinished
 speech and audio are never carried over. Common credential shapes and
 credential/authorization-code topics are excluded; this is not a general
 secret detector. Only enable this on a device where nearby users are allowed
-to hear remembered conversation. Nothing is stored on disk or in logs;
+to hear remembered conversation. By default nothing is stored on disk or in logs;
 adapter/process restart or shutdown clears the memory.
 
 Press the usual mic to continue. Use **新規（記憶消去）** on the waiting screen
@@ -102,7 +102,34 @@ systemctl --user unset-environment FACEBOARD_GEMINI_REMEMBER_CALLS
 systemctl --user restart faceboard-gemini.service
 ```
 
-This is recent continuity, not indefinite or restart-persistent storage.
+### Optional restart-persistent recent text
+Enable explicitly in addition to across-call memory, only on a trusted private
+device where other people with microphone access are permitted to hear it:
+
+```sh
+systemctl --user set-environment FACEBOARD_GEMINI_REMEMBER_CALLS=1 FACEBOARD_GEMINI_PERSIST_MEMORY=1
+systemctl --user restart faceboard-gemini.service
+```
+
+The adapter stores only the existing bounded, credential-filtered complete
+text turns (maximum six, 6000 characters, two hours from each original
+turn) in ~/.faceboard-gemini-memory/recent.json. The directory is mode 0700
+and file 0600, owned by the service user; writes are atomic. No raw audio,
+provider handles, approval, tool records or memory text logs are stored.
+This is local plaintext, not encryption, and filtering does not detect
+all personal facts or secrets. Do not use on a shared or untrusted host.
+Service restart reuses unexpired text; expired entries are removed while
+running or on the next start, never loaded after expiry. A stopped service
+cannot remove an expired file until next start. Invalid or unsafe storage
+is not read; the adapter falls back to RAM-only memory if initialization fails.
+
+The new-call button and explicit voice forget remove the saved text as well.
+Before opting out, use the new-call button or voice forget to erase the
+saved text, then unset FACEBOARD_GEMINI_PERSIST_MEMORY and restart.
+Unsetting alone does not erase an existing file; do not reenable without
+clearing if you do not want old still-unexpired context reused.
+For a stopped service, the owner can remove the file directly.
+Restart-persistent storage is off by default; no indefinite history.
 The experimental Interactions transport does not support this opt-in.
 
 ## Guarded voice interruption (experimental, opt in)
@@ -744,3 +771,78 @@ The [GitHub API documents zero as a valid review count](https://docs.github.com/
 If the UI setting instead yields null, missing fields, or a 404 in the
 actual API, the collector refuses it; do not assume the UI proves the
 required-PR invariant. Read back the authoritative API before enabling.
+
+### Japanese GitHub voice requests and diagnosis
+
+The registered GitHub reader recognizes these explicit spoken aliases:
+「フェイスボード、ジェミニ」 for `freddiefujiwara/faceboard-gemini` and
+「フェイスボード、セットアップ」 for `freddiefujiwara/faceboard-setup`.
+For example, 「フェイスボード、ジェミニのPR30の状態って教えてください」
+requests `github_read` with the exact PR number. The local registration,
+public-repository and read-only constraints still apply, and aliases do
+not authorize merge or any other write. Ambiguous multiple PR/repository
+names or a missing explicit ID are refused. A legacy finalized transcript
+or the existing strict, single, exact-offset observed audio interval can
+establish a read-only request; partial/missing speech, stale history or
+guessed timing cannot. These changes do not broaden the merge or approved
+development gates.
+
+Fixed service event categories distinguish the declaration, model call,
+final transcript, intent gate and helper result. They never contain the
+transcript, repository name, PR ID, credentials or tool output. With
+operator access to the local logs, filter on `^gemini-display github-`.
+`github-model-no-tool-call` means an explicit finalized request was
+observed but no GitHub tool call occurred. `github-request-unfinalized`
+means recognizable input lacked sufficient final evidence. Neither
+diagnostic executes a tool automatically. The synthetic Bidi regression
+tests the reported wording through the exact local capability path and a
+fake CLI response of MERGED; real Gemini recognition still needs a device
+retest.
+
+When the manual browser helper advertises numbered tabs,
+「開いているタブを教えて」 is a request to call the tab-list tool. An
+empty successful list means no eligible Faceboard-opened public tabs
+are currently tracked; it does not mean tab listing is unsupported.
+Open an ordinary public HTTPS site through Faceboard and try again.
+The voice provider makes the available browser capabilities explicit
+in each connection's setup. It does not grant access to other private,
+manual, authenticated or unknown tabs.
+
+The service emits only fixed `gemini-display browser-local-*` diagnostics:
+declared, attempted, gate acceptance/rejection (including unfinished
+speech or a blocked turn), result success/failure, an empty list, and
+an explicit completed list request for which the model made no call.
+No argument, label, hostname, URL, content, ID or transcript is logged.
+
+### Explicit Japanese voice requests for an individually approved merge
+
+The merge worker is separate from GitHub metadata reads. After the human
+operator has created an unexpired exact PR/head/base approval, a fresh
+imperative such as 「フェイスボードハイフンジェミニの、PR32をマージしてください」
+can invoke `merge_approved_pr` for the registered
+`freddiefujiwara/faceboard-gemini` repository and PR 32. The known
+Faceboard Setup alias is recognized similarly. The explicit numeric PR,
+repository and complete affirmative merge command must match; no generic
+yes, inferred target, multiple targets, negation, split/ambiguous digits,
+or force/bypass request can authorize execution. A read-only status or
+preflight question never authorizes a merge.
+
+The Bidi voice gate accepts only a finalized current utterance or the
+existing single, exact-offset audio interval proof captured when the
+tool call arrives. The short gate deadline, interruption, cancellation,
+fresh turn and duplicate protections apply to the merge mutation as well.
+The protected merge worker itself still independently consumes the exact
+one-use operator approval before the single fixed mutation and checks
+live branch protection, review policy, CI and unchanged SHA; voice
+recognition does not grant the approval. No automatic retry or fallback
+mutation occurs when the model omits the tool or when a result is unclear.
+
+When the merge capability is declared with Search off, its setup guidance
+instructs the model to call the declared tool for an exact request.
+Fixed Bidi service diagnostics `gemini-display merge-voice-*` show
+capability declaration, model no-call, attempted call, missing/blocked
+transcript, intent/gate rejection, accepted gate, and only confirmed
+remote merge result. No transcript, repository/PR, token, approval or
+tool result details appear in these logs. Tests use a simulated approved
+worker, never a live PR or credential; real Gemini recognition still
+requires a separately authorized device test.

@@ -6,7 +6,7 @@ const caps={browserTabs:true};
 test('tab tools require fresh explicit numbered voice request; no inferred numbers or negations',()=>{
  assert.deepEqual(declarationsFor(caps).map(x=>x.name),['list_browser_tabs','select_browser_tab']);
  assert.equal(declarationsFor({}).length,0);
- assert.equal(permitLocalRequest('list_browser_tabs',{},'タブの一覧を教えて'),true);
+ for(const utterance of ['タブの一覧を教えて','開いているタブを教えて','今開いてるタブは何？'])assert.equal(permitLocalRequest('list_browser_tabs',{},utterance),true);
  for(const text of ['タブの一覧を表示しないで','こんにちは','タブの一覧は不要'])assert.equal(permitLocalRequest('list_browser_tabs',{},text),false);
  for(const text of ['タブ２に切り替えて','2番のタブに移動して','switch to tab 2'])assert.equal(permitLocalRequest('select_browser_tab',{number:2},text),true);
  for(const text of ['タブ2に切り替えないで','タブ102に切り替えて','タブ2とタブ3を表示して','検索して','2分のタイマーをセットして','タブ番号を聞いて'])assert.equal(permitLocalRequest('select_browser_tab',{number:2},text),false);
@@ -41,4 +41,10 @@ test('one-shot anonymous site read requires a single exact user-named public roo
  assert.deepEqual(await client.run('read_public_site',args,caps),{ok:true,text:'anonymous public text'});
  assert.deepEqual(calls,[['discover'],['read-public-site','https://example.org/']]);
  await assert.rejects(client.run('read_public_site',{url:'https://example.org/?token=x'},caps));
+});
+
+test('empty managed tab list is a successful helper result',async()=>{
+ const diagnostics=[],result=await toolResponse([{id:'fixture',name:'list_browser_tabs',args:{}}],()=>{throw Error('unexpected');},{capabilities:caps,local:{run:async()=>({ok:true,tabs:[]})},permitLocal:()=>true,reportBrowser:code=>diagnostics.push(code)});
+ assert.deepEqual(result.toolResponse.functionResponses[0].response,{result:{ok:true,tabs:[]}});
+ assert.deepEqual(diagnostics,['browser-local-list-attempted','browser-local-list-gate-accepted','browser-local-list-result-ok','browser-local-list-result-empty']);
 });

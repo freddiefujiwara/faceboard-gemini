@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {runProvider,displayClient} from '../live.mjs';
+import {runProvider,displayClient,createRecentCallMemory} from '../live.mjs';
+import {createCallMemoryStore} from '../call-memory-store.mjs';
 import {selectTransport} from '../interactions.mjs';
 import {createDeviceTimer,playTimerAlarm} from '../timer.mjs';
 import {browserAvailable,createSearchDisplay} from '../browser.mjs';
@@ -37,17 +38,24 @@ try{
   if(reconnectTest!==undefined&&reconnectTest!=='30s')throw Error('Invalid Gemini reconnect test mode');
   if(reconnectTest&&call)throw Error('Reconnect test requires Bidi transport');
   if(reconnectTest)console.info('gemini-display session-test-30s');
-  // Explicit opt-in: recent completed text stays in process memory only.
+  // Explicit opt-in: recent completed text defaults to process memory only.
   // No cross-call memory is available for the experimental Interactions API.
   const rememberSetting=process.env.FACEBOARD_GEMINI_REMEMBER_CALLS;
   if(rememberSetting!==undefined&&!['0','1'].includes(rememberSetting))throw Error('Invalid Gemini call memory setting');
   const rememberCalls=rememberSetting==='1'&&!call;
   if(rememberSetting==='1'&&call)console.info('gemini-display call-memory-unsupported-transport');
+  const persistentSetting=process.env.FACEBOARD_GEMINI_PERSIST_MEMORY;
+  if(persistentSetting!==undefined&&!['0','1'].includes(persistentSetting))throw Error('Invalid persistent call memory setting');
+  let callMemory;
+  if(persistentSetting==='1'&&rememberCalls){
+    try{callMemory=createRecentCallMemory({store:createCallMemoryStore(path.join(os.homedir(),'.faceboard-gemini-memory'))});}
+    catch{console.info('gemini-display call-memory-storage-unavailable');}
+  }
   const bargeSetting=process.env.FACEBOARD_GEMINI_BARGE_IN;
   if(bargeSetting!==undefined&&!['0','1'].includes(bargeSetting))throw Error('Invalid Gemini barge-in setting');
   const bargeIn=bargeSetting==='1'&&!call;
   if(bargeSetting==='1'&&call)console.info('gemini-display barge-in-unsupported-transport');
-  await runProvider({key:apiKey,client,timer,rememberCalls,bargeIn,connectionMs:reconnectTest?30000:undefined,signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
+  await runProvider({key:apiKey,client,timer,rememberCalls,callMemory,bargeIn,connectionMs:reconnectTest?30000:undefined,signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
 }catch{
   console.error('Faceboard Gemini needs a private API key file and a working local display.');
   process.exitCode=1;

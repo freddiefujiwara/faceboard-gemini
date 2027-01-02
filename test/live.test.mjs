@@ -675,3 +675,25 @@ test('live speech can interrupt the assistant only with verified echo-cancelled 
   f.controller.abort();await running;
  }
 });
+
+test('browser voice entry point declares and invokes list on exact finalized Japanese; empty list and refusal diagnosed',async t=>{
+ const f=fixture(),calls=[],diagnostics=[];t.after(()=>f.controller.abort());
+ const running=f.start({capabilities:{browserTabs:true,readPublic:true,readPublicSite:true},local:{run:async(name,args)=>{calls.push([name,args]);return {ok:true,tabs:[]};}},localWaitMs:5,reportDisplay:code=>diagnostics.push(code)});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ assert.match(f.socket.sent[0].setup.systemInstruction.parts[0].text,/開いているタブを教えて/);
+ assert.match(f.socket.sent[0].setup.systemInstruction.parts[0].text,/no registered public tabs/);
+ assert.ok(diagnostics.includes('browser-local-list-declared'));
+ assert.doesNotMatch(setupMessage().setup.systemInstruction.parts[0].text,/CALL list_browser_tabs/);
+ const list=id=>f.socket.message({toolCall:{functionCalls:[{id,name:'list_browser_tabs',args:{}}]}});
+ f.socket.message({serverContent:{inputTranscription:{text:'開いているタブを教えて',finished:false}}});list('interim-secret-fixture');await until(()=>f.socket.sent.length===2);assert.equal(calls.length,0);
+ assert.ok(diagnostics.includes('browser-local-list-gate-unfinished'));
+ f.socket.message({serverContent:{inputTranscription:{text:'開いているタブを教えて',finished:true}}});list('final-secret-fixture');await until(()=>f.socket.sent.length===3);
+ assert.deepEqual(calls,[['list_browser_tabs',{}]]);
+ assert.deepEqual(f.socket.sent.at(-1).toolResponse.functionResponses[0].response.result,{ok:true,tabs:[]});
+ assert.ok(diagnostics.includes('browser-local-list-result-empty'));
+ f.socket.message({serverContent:{turnComplete:true}});await tick();
+ f.socket.message({serverContent:{inputTranscription:{text:'開いているタブを教えて',finished:true}}});f.socket.message({serverContent:{turnComplete:true}});
+ await until(()=>diagnostics.includes('browser-local-list-request-no-call'));
+ assert.doesNotMatch(JSON.stringify(diagnostics),/secret-fixture|開いているタブ/);
+ f.controller.abort();await running;
+});

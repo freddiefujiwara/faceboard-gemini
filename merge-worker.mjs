@@ -144,10 +144,27 @@ export function mergeWorker({enabled=()=>process.env.FACEBOARD_GITHUB_MERGE==='1
   approve:async(t,head,base)=>{const m=make();return m.broker.approve(await m.read.run(t),head,base);},
   execute:(t,s)=>make().protocol.run(t,s)};
 }
+// Mutation authority uses a separate exact imperative grammar; never
+// import the more flexible GitHub read-only alias/intent rules.
+export const mergeExecuteTool='merge_approved_pr';
+const mergeSpokenAlias={
+ 'freddiefujiwara/faceboard-gemini':'(?:フェイス|フェース)ボード[\\s、,]*(?:ハイフン|[-・])?[\\s、,]*ジェミニ',
+ 'freddiefujiwara/faceboard-setup':'(?:フェイス|フェース)ボード[\\s、,]*(?:ハイフン|[-・])?[\\s、,]*セットアップ'
+};
 export function permitMergeExecute(args,text){
  if(!targetValid(args)||typeof text!=='string'||text.length>256)return false;
- const t=text.normalize('NFKC').replace(/\s+/gu,'').replace(/[。.!！]+$/gu,'');
+ const t=text.normalize('NFKC').trim().replace(/[。.!！]+$/gu,'').trim();
  const quote=s=>s.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&');
- const repo=quote(args.repository),alias=quote(args.repository.split('/')[1]);
- return new RegExp('^(?:承認済みの)?(?:'+repo+'|'+alias+')(?:の)?PR#?'+args.number+'(?:を)?マージ(?:して(?:ください|下さい)?|お願いします)$','iu').test(t);
+ const repo=quote(args.repository),alias=quote(args.repository.split('/')[1]),known=mergeSpokenAlias[args.repository.toLowerCase()];
+ const gap='[\\s、,]*';
+ return new RegExp('^(?:承認済みの'+gap+')?(?:'+repo+'|'+alias+(known?'|'+known:'')+')'+gap+'(?:の'+gap+')?(?:PR|ピーアール|ピアール)'+gap+'#?'+gap+args.number+gap+'(?:を'+gap+')?マージ'+gap+'(?:して(?:'+gap+'(?:ください|下さい))?|お願いします)$','iu').test(t);
+}
+// Detection only. Never construct an executable action from a transcript.
+export function mergeExplicitCommandDetected(text){
+ if(typeof text!=='string'||text.length>256)return false;
+ const ids=text.normalize('NFKC').match(/[1-9][0-9]{0,8}/g)??[];
+ return ids.length===1&&Object.keys(mergeSpokenAlias).some(repository=>permitMergeExecute({repository,number:Number(ids[0])},text));
+}
+export function mergeVoiceInstruction(caps={},search=false){
+ return caps.mergeWorker===true&&!search?' The dedicated merge capability is declared on this device. A fresh exact request 「フェイスボードハイフンジェミニの、PR32をマージしてください」 requests merge_approved_pr with repository freddiefujiwara/faceboard-gemini and number 32; フェイスボードハイフンセットアップ names freddiefujiwara/faceboard-setup. Call the tool only on the actual explicit named repo and PR imperative, never infer from the example or a generic yes. The worker must independently have the exact separate human approval and current successful CI. Do not say GitHub merge is unavailable before calling this declared tool on such a request. Report success only if its remote result verifies merge; if denied or uncertain, explain that and do not retry. A checking-only request uses merge_preflight, not merge execution. Never use github_read for merge, never force or bypass, never create approval.':'';
 }
