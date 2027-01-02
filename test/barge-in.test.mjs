@@ -27,14 +27,14 @@ test('physical detector rejects amplified/delayed playback echo, silence, a sing
 test('near-end voiced speech with changing energy and mixed reference produces one bounded prefix',()=>{
  const detector=createPhysicalBargeDetector();detector.appendPlayback(reference,1000);
  let prefix=null,trigger=-1;
- for(let k=0;k<12;k++){
-  const amp=[2600,4300,3000,4700,3500,5000][k%6];
+ for(let k=0;k<25;k++){
+  const amp=[5200,7300,6000,7700,6500,8000][k%6];
   const frame=pcm(320,i=>amp*nearEnd(k*320+i,k)+.35*(resampled[k*320+i]??0));
   const result=detector.pushMic(frame,1100+k*20);
   if(result){assert.equal(prefix,null);prefix=result;trigger=k;}
  }
- assert.ok(prefix&&prefix.length>=4*640&&prefix.length<=8*640);
- assert.ok(trigger>=3&&trigger<=7);
+ assert.ok(prefix&&prefix.length>=12*640&&prefix.length<=15*640);
+ assert.ok(trigger>=11&&trigger<=18);
  const rawEcho=pcm(320,i=>resampled[2000+i]*1.2);
  assert.ok(detector.tailMic(rawEcho,1000+80+2000/16+20).every(b=>b===0),'tail echo is not forwarded');
  detector.clear();
@@ -53,12 +53,13 @@ class Socket extends EventTarget{
 }
 const until=async fn=>{for(let i=0;i<800;i++){const v=fn();if(v)return v;await delay(2);}throw Error('timeout');};
 function callFixture(){
- const socket=new Socket(),controller=new AbortController(),events=[],diagnostics=[],memory=createRecentCallMemory();
+ const socket=new Socket(),second=new Socket(),controller=new AbortController(),events=[],diagnostics=[],memory=createRecentCallMemory();
  let clock=10000,flushes=0;
  const timerEvents=[],timer=createDeviceTimer({report:code=>timerEvents.push(code)});
  const audio={start(cb){this.input=cb;},play(data){events.push(['play',data.length]);},flush(){flushes++;},close(){}};
  const client={status:async()=>{},patch:async x=>events.push(['patch',x]),tool:async(name,args)=>{events.push(['tool',name,args]);return {ok:true};}};
- const running=runCall({key:'fixture',client,audio,timer,connect:()=>socket,signal:controller.signal,now:()=>clock,bargeIn:true,callMemory:memory,timerWaitMs:50,reportDisplay:code=>diagnostics.push(code)});
+ const recoveredAudio={start(cb){this.input=cb;},play(){},flush(){flushes++;},close(){}};
+ let connections=0;const running=runCall({key:'fixture',client,audio,audioFactory:()=>recoveredAudio,timer,connect:()=>{if(connections++===0)return socket;setTimeout(()=>second.open(),0);return second;},signal:controller.signal,now:()=>clock,bargeIn:true,callMemory:memory,timerWaitMs:50,bargeBoundaryMs:80,reportDisplay:code=>diagnostics.push(code)});
  const speech=()=>audio.input(pcm(320,i=>1800*Math.sin(i/4)));
  const playOld=async complete=>{
   socket.message({serverContent:{inputTranscription:{text:'のし鶏の手順を教えてください',finished:true},outputTranscription:{text:'未聴取の古い説明。'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:reference.toString('base64')}}]},turnComplete:complete}});
@@ -66,13 +67,13 @@ function callFixture(){
  };
  const feedEcho=n=>{for(let k=0;k<n;k++){clock=10080+80+(k+1)*20;audio.input(pcm(320,i=>(resampled[k*320+i]??0)*1.4));}};
  const feedNear=(from=6)=>{
-  for(let k=from;k<from+10&&!diagnostics.includes('barge-in-local-detected');k++){
+  for(let k=from;k<from+24&&!diagnostics.includes('barge-in-local-detected');k++){
    clock=10080+80+(k+1)*20;
-   const amp=[2600,4300,3000,4700,3500,5000][k%6];
+   const amp=[5200,7300,6000,7700,6500,8000][k%6];
    audio.input(pcm(320,i=>amp*nearEnd(k*320+i,k)+.35*(resampled[k*320+i]??0)));
   }
  };
- return {socket,audio,running,events,diagnostics,memory,timerEvents,timer,flushes:()=>flushes,advance:ms=>{clock+=ms;},speech,playOld,feedEcho,feedNear,
+ return {socket,second,recoveredAudio,audio,running,events,diagnostics,memory,timerEvents,timer,flushes:()=>flushes,advance:ms=>{clock+=ms;},speech,playOld,feedEcho,feedNear,
   async ready(){socket.open();socket.message({setupComplete:{}});await until(()=>audio.input);},
   async finish(){controller.abort();await running;timer.close();}};
 }
@@ -87,7 +88,7 @@ test('actual Live call: echo stays muted, genuine speech flushes quickly, stale 
   assert.equal(f.flushes(),1);
   const prefix=f.socket.sent.filter(m=>m.realtimeInput?.audio);
   assert.equal(prefix.length,oldAudioCount+1,'new speech pre-roll forwarded once');
-  assert.ok(Buffer.from(prefix.at(-1).realtimeInput.audio.data,'base64').length>=4*640);
+  assert.ok(Buffer.from(prefix.at(-1).realtimeInput.audio.data,'base64').length>=12*640);
   assert.equal(f.events.filter(e=>e[0]==='play').length,1);
   f.socket.message({serverContent:{outputTranscription:{text:'古い残りの説明。'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:reference.toString('base64')}}]}}});
   f.socket.message({toolCall:{functionCalls:[{id:'old-timer',name:'cooking_timer',args:{action:'start',seconds:420}},{id:'old-board',name:'show_kpi',args:{title:'stale'}}]}});
@@ -128,16 +129,23 @@ test('locally buffered playback can be interrupted after the server already comp
 });
 
 
-test('missing upstream interrupted-turn boundary fails safely rather than playing stale output or re-opening',async()=>{
+test('missing upstream interrupted-turn boundary recovers once in half-duplex, without replaying uncertain speech',async()=>{
  const f=callFixture();
  try{
   await f.ready();f.speech();await f.playOld(false);f.feedEcho(6);f.feedNear();
   await until(()=>f.diagnostics.includes('barge-in-local-detected'));
   f.socket.message({serverContent:{outputTranscription:{text:'古い説明を続ける。'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:reference.toString('base64')}}]}}});
-  assert.deepEqual(await f.running,{bargeUnavailable:true});
+  await until(()=>f.diagnostics.includes('barge-in-fallback-half-duplex'));
   assert.ok(f.diagnostics.includes('barge-in-boundary-timeout'));
   assert.equal(f.events.filter(e=>e[0]==='play').length,1);
   assert.equal(f.socket.readyState,3);
+  await until(()=>f.second.sent.some(m=>m.setup));
+  f.second.message({setupComplete:{}});await until(()=>f.second.sent.some(m=>m.clientContent));
+  assert.ok(f.second.sent.find(m=>m.clientContent).clientContent.turns[0].parts[0].text.includes('のし鶏'));
+  assert.ok(!f.second.sent.some(m=>m.realtimeInput?.audio),'ambiguous speech is not replayed');
+  await until(()=>f.recoveredAudio.input);
+  const before=f.flushes();f.recoveredAudio.input(Buffer.alloc(640,5));
+  assert.equal(f.flushes(),before);
  }finally{await f.finish();}
 });
 
@@ -165,4 +173,30 @@ test('delayed transcript without explicit fresh provider voice activity cannot a
   assert.equal(response.response.result.remainingSeconds,10);
   assert.equal(f.timerEvents.filter(e=>e==='started').length,1);
  }finally{await f.finish();}
+});
+
+
+test('long reverberant, delayed, nonlinear mixed speaker echo with background noise remains muted',()=>{
+ const extended=pcm(24000*3,i=>{
+  const j=i/24000, env=.3+.7*Math.abs(Math.sin(2*Math.PI*2.1*j));
+  return env*(2300*Math.sin(2*Math.PI*(155*j+7*j*j))+1300*Math.sin(2*Math.PI*(321*j+16*j*j))+700*Math.sin(2*Math.PI*740*j));
+ });
+ const source=playback16k(extended), detector=createPhysicalBargeDetector();detector.appendPlayback(extended,1000);
+ let seed=17;
+ for(let k=0;k<130;k++){
+  const frame=pcm(320,i=>{
+   const n=k*320+i;const get=delay=>source[Math.max(0,Math.floor(n-delay-n*.001))]??0;
+   seed=(1664525*seed+1013904223)>>>0;
+   const x=1.1*get(32)+.65*get(141)+.45*get(563)+.18*get(2500);
+   return Math.max(-2800,Math.min(2800,x))+((seed>>>16)-32768)/130;
+  });
+  assert.equal(detector.pushMic(frame,1000+137+(k+1)*20),null,'echo frame '+k);
+ }
+ detector.clear();
+});
+test('short loud independent speech-like burst cannot stop playback',()=>{
+ const detector=createPhysicalBargeDetector();detector.appendPlayback(reference,1000);
+ for(let k=0;k<10;k++)assert.equal(detector.pushMic(pcm(320,i=>7000*nearEnd(k*320+i,k)),1000+80+(k+1)*20),null);
+ for(let k=10;k<24;k++)assert.equal(detector.pushMic(Buffer.alloc(640),1000+80+(k+1)*20),null);
+ detector.clear();
 });

@@ -122,12 +122,19 @@ physical Parec input and Pacat output devices. A bounded local playback
 reference is compared against incoming microphone frames while the assistant
 speaks. Silence, correlated speaker echo, brief impacts and uncertain input
 remain muted. Sustained independent voiced variation with sufficient
-residual energy can interrupt and flush the local playback; a short
-filtered pre-roll preserves the beginning of the user's detected speech.
+residual energy can interrupt and flush the local playback (at least 240 ms
+of strong evidence in a 300 ms window, including at least 180 ms voiced).
+A bounded filtered 300 ms pre-roll preserves detected speech; weaker
+phonemes or very short interruptions may still be missed. Tuning constants
+are centralized in BARGE_PROFILE in barge-in.mjs.
 The old model audio/captions and old local authorization are discarded,
 while automatic provider VAD processes new voice input. The local queue
 waits for the old server turn boundary before accepting a new reply; if the
-provider never acknowledges the boundary, the active call ends safely.
+provider never acknowledges the boundary within eight seconds, the adapter
+can reconnect once using only completed local text and disable interruption
+for the remainder of the same call. Repeat the question after reconnection;
+ambiguous speech and old actions are never replayed. If safe reconnection
+is unavailable, the call ends.
 Previously completed timer actions are not undone, and an already-running
 device timer is not stopped. Unheard interrupted assistant text is removed
 from local conversation memory; the provider itself controls its own session
@@ -153,7 +160,8 @@ that a cooking instruction or ambient noise cannot start a timer, and that
 a fresh exact timer request after an interruption still works. Logs expose
 only event names (for example barge-in-physical-enabled,
 barge-in-local-detected, barge-in-provider-interrupted,
-barge-in-old-turn-ended, barge-in-boundary-timeout); the outgoing reference,
+barge-in-old-turn-ended, barge-in-boundary-timeout,
+barge-in-fallback-half-duplex); the outgoing reference,
 captured audio and speech content are not written to disk or logs.
 
 ## Verify continuity without waiting an hour

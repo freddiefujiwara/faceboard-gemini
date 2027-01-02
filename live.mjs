@@ -281,15 +281,24 @@ export async function runCall({signal,maxMs=CALL_MAX_MS,connectionMs=CONNECTION_
   const totalTimer=setTimeout(()=>{report('session-end-max');deadline.abort();},maxMs);
   const history=callMemory?.snapshot()??[];
   const state={approvedUsed:false,seenApproved:new Set(),priorToolIds:new Set(),previousSearchShown:false,lastActivity:null,history,timerSequence:0,memory:callMemory};
-  let resumeHandle,seedHistory=history.length?history.map(item=>({...item})):undefined,first=true,resumes=0;
+  let resumeHandle,seedHistory=history.length?history.map(item=>({...item})):undefined,first=true,resumes=0,bargeEnabled=options.bargeIn;
   if(seedHistory)report('call-memory-context-selected');
   try{
     do{
-      const result=await runConnection({...options,signal:callSignal,connectionMs,reportDisplay,audio:first&&audio?audio:audioFactory(),resumeHandle,seedHistory,state});
+      const result=await runConnection({...options,bargeIn:bargeEnabled,signal:callSignal,connectionMs,reportDisplay,audio:first&&audio?audio:audioFactory(),resumeHandle,seedHistory,state});
       first=false;
       if(result?.forgotten)return {forgotten:true};
-      if(result?.bargeUnavailable)return {bargeUnavailable:true};
       if(callSignal.aborted)return;
+      if(result?.bargeUnavailable){
+        // The server never acknowledged which turn ended. Do not replay
+        // ambiguous speech or resume its handle. Recover once using only
+        // completed text, with ordinary half-duplex for the rest of this call.
+        if(!bargeEnabled||!state.history.length||state.priorToolIds.size>4096||++resumes>12)return {bargeUnavailable:true};
+        bargeEnabled=false;resumeHandle=undefined;seedHistory=state.history.map(item=>({...item}));
+        report('barge-in-fallback-half-duplex');
+        await options.client.status('speaking','割り込みを確認できませんでした。再接続後、もう一度話してください。');
+        continue;
+      }
       if(result?.resumeUnavailable)return {resumeUnavailable:true};
       if(!result?.handle&&!result?.history)return;
       if(++resumes>12||state.priorToolIds.size>4096){report('session-reconnect-limit');return;}
@@ -301,7 +310,7 @@ export async function runCall({signal,maxMs=CALL_MAX_MS,connectionMs=CONNECTION_
 }
 
 async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
-  signal,setupMs=15000,idleMs=45000,connectionMs,now=Date.now,reportUsage=()=>{},search=false,searchDisplay,open=openURL,focus=focusBrowserTab,openWaitMs=300,capabilities={},local=capabilityClient(),localWaitMs=1200,timerWaitMs=15000,timerConfirmationMs=20000,approvedWaitMs=3000,reportApprovedGate=()=>{},reportApprovedWire=()=>{},reportDisplay=()=>{},timer,bargeIn=false,resumeHandle,seedHistory,state}){
+  signal,setupMs=15000,idleMs=45000,connectionMs,now=Date.now,reportUsage=()=>{},search=false,searchDisplay,open=openURL,focus=focusBrowserTab,openWaitMs=300,capabilities={},local=capabilityClient(),localWaitMs=1200,timerWaitMs=15000,timerConfirmationMs=20000,approvedWaitMs=3000,reportApprovedGate=()=>{},reportApprovedWire=()=>{},reportDisplay=()=>{},timer,bargeIn=false,bargeBoundaryMs=8000,resumeHandle,seedHistory,state}){
   const socket=connect(socketURL(key));
   let ready=false,closed=false,ending=false,activity=state.lastActivity??now(),transcript='',reset=true,playingUntil=0,avatarTimer,socketErrorTimer;
   let lastAudioAt=null,pausedByPlayback=false,lastLoudAt=null,localUnconfirmed=false,sentAudioAfterSeed=false;
@@ -559,7 +568,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
       clearTimeout(bargeBoundaryTimer);
       bargeBoundaryTimer=setTimeout(()=>{
         if(bargeBoundary&&!ending&&!closed){report('barge-in-boundary-timeout');close({bargeUnavailable:true});}
-      },3000);
+      },bargeBoundaryMs);
     }
   };
   const onOpen=()=>{try{send(setupMessage({search,capabilities,timer:!!timer,resumeHandle}));}catch{reject();}};
@@ -1094,7 +1103,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
       const socketClosed=new Promise(resolve=>{confirmClose=()=>resolve(true);socket.addEventListener('close',confirmClose,{once:true});});
       try{
         if(socket.readyState<2)socket.close(1000,'Done');
-        if((outcome?.handle||outcome?.history)&&socket.readyState!==3){
+        if((outcome?.handle||outcome?.history||outcome?.bargeUnavailable)&&socket.readyState!==3){
           const timeout=new AbortController();
           try{
             if(!await Promise.race([socketClosed,delay(2000,false,{signal:timeout.signal}).catch(()=>false)])){
