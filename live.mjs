@@ -188,10 +188,13 @@ export function displayClient({port=2525,fetchImpl=fetch}={}){
     overlay:()=>request('/overlay'),
     patch:values=>request('/overlay',values),
     wait:signal=>request('/overlay/wait?timeout=1',undefined,signal),
-    async mic(state,enabled=true){
+    async mic(state,enabled=true,rememberCalls=false){
       const {buttons}=await request('/overlay');
-      const kept=buttons.filter(b=>!['microphone','mic'].includes(b.id)&&b.icon!=='microphone');
-      if(state==='idle')kept.push({id:'microphone',label:'マイク',icon:'microphone',enabled});
+      const kept=buttons.filter(b=>!['microphone','mic','gemini-fresh-call'].includes(b.id)&&b.icon!=='microphone');
+      if(state==='idle'){
+        kept.push({id:'microphone',label:'マイク',icon:'microphone',enabled});
+        if(rememberCalls)kept.push({id:'gemini-fresh-call',label:'新規（記憶消去）',enabled});
+      }
       if(state==='calling')kept.push({id:'microphone',label:'×',enabled});
       await request('/overlay',{buttons:kept,...(state==='calling'?{}:{caption:null,avatar:null})});
     },
@@ -216,12 +219,45 @@ const appendHistory=(previous,next,limit)=>{
   const combined=next.startsWith(previous)?next:previous.endsWith(next)?previous:previous+next;
   return combined.length>limit?combined.slice(-limit):combined;
 };
+// Cross-call memory is opt-in and strictly local to this provider process.
+// A later call gets only bounded completed text, never an opaque handle,
+// pending timer clarification, tool ID, approval or unsent speech.
+export const CALL_MEMORY_TTL_MS=2*60*60*1000;
+const credentialTopic=/(?:\[redacted\]|(?:API\s*(?:key|キー)|パスワード|認証コード|ログインコード|秘密鍵|PIN\s*コード|カード番号|クレジットカード番号|password|passcode|one[- ]time\s+code|private\s+key|\bOTP\b))/iu;
+export function createRecentCallMemory({now=()=>performance.now(),retentionMs=CALL_MEMORY_TTL_MS}={}){
+  const ttl=Number.isFinite(retentionMs)?Math.max(0,Math.min(CALL_MEMORY_TTL_MS,retentionMs)):CALL_MEMORY_TTL_MS;
+  let entries=[];
+  const prune=()=>{
+    const time=now();
+    entries=entries.filter(item=>time>=item.at&&time-item.at<ttl);
+    while(entries.length>6||JSON.stringify(entries.map(x=>x.turn)).length>6000)entries.shift();
+  };
+  return {
+    add(turn){
+      prune();
+      if(!turn||typeof turn.user!=='string'||typeof turn.assistant!=='string')return;
+      const user=cleanHistory(turn.user).slice(-1000),assistant=cleanHistory(turn.assistant).slice(-2000);
+      if((!user&&!assistant)||credentialTopic.test(user+'\n'+assistant))return;
+      entries.push({at:now(),turn:{user,assistant}});prune();
+    },
+    snapshot(){prune();return entries.map(({turn})=>({...turn}));},
+    clear(){entries=[];}
+  };
+}
+export function isForgetConversationRequest(text){
+  if(typeof text!=='string')return false;
+  const value=text.normalize('NFKC').replace(/[\s、。！？?!]/gu,'');
+  return /^(?:(?:(?:前の|直前の|これまでの|今までの)?会話(?:の(?:記憶|履歴))?|記憶)を(?:忘れて|消して|消去して)|新しい会話を(?:始めて|開始して))(?:ください|下さい|もらえますか)?$/u.test(value);
+}
 function rememberCompleted(state,turn){
   if(turn.interrupted)return false;
   const user=turn.overflow||turn.changedAfterFinal?'':cleanHistory(turn.text);
   const assistant=cleanHistory(turn.historyOutput);
   if(!user&&!assistant)return false;
-  state.history.push({user,assistant});
+  const entry={user,assistant};
+  state.history.push(entry);
+  // Do not persist assistant-only unsolicited content across calls.
+  if(state.memory&&(user||turn.heardAt!==null))state.memory.add(entry);
   while(state.history.length>6||JSON.stringify(state.history).length>6000)state.history.shift();
   return state.history.length>0;
 }
@@ -232,17 +268,20 @@ function historySeedMessage(history){
 // One logical call can span several sequential WebSockets. Prefer Google's
 // opaque current checkpoint; if unavailable, use only completed text context.
 // The total call deadline never resets.
-export async function runCall({signal,maxMs=CALL_MAX_MS,connectionMs=CONNECTION_MAX_MS,audio,audioFactory=()=>media(),reportDisplay=()=>{},...options}){
+export async function runCall({signal,maxMs=CALL_MAX_MS,connectionMs=CONNECTION_MAX_MS,audio,audioFactory=()=>media(),reportDisplay=()=>{},callMemory,...options}){
   const deadline=new AbortController();
   const callSignal=signal?AbortSignal.any([signal,deadline.signal]):deadline.signal;
   const report=code=>{try{reportDisplay(code);}catch{/* Local diagnostic only. */}};
   const totalTimer=setTimeout(()=>{report('session-end-max');deadline.abort();},maxMs);
-  const state={approvedUsed:false,seenApproved:new Set(),priorToolIds:new Set(),previousSearchShown:false,lastActivity:null,history:[],timerSequence:0};
-  let resumeHandle,seedHistory,first=true,resumes=0;
+  const history=callMemory?.snapshot()??[];
+  const state={approvedUsed:false,seenApproved:new Set(),priorToolIds:new Set(),previousSearchShown:false,lastActivity:null,history,timerSequence:0,memory:callMemory};
+  let resumeHandle,seedHistory=history.length?history.map(item=>({...item})):undefined,first=true,resumes=0;
+  if(seedHistory)report('call-memory-context-selected');
   try{
     do{
       const result=await runConnection({...options,signal:callSignal,connectionMs,reportDisplay,audio:first&&audio?audio:audioFactory(),resumeHandle,seedHistory,state});
       first=false;
+      if(result?.forgotten)return {forgotten:true};
       if(callSignal.aborted)return;
       if(result?.resumeUnavailable)return {resumeUnavailable:true};
       if(!result?.handle&&!result?.history)return;
@@ -640,6 +679,14 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
         requestTurn.text=combined.slice(-1000);
       }
       if(input?.finished===true){requestTurn.finished=true;requestTurn.finalize();}
+      if(state.memory&&(input?.finished===true||message.serverContent?.turnComplete)&&
+         !requestTurn.interrupted&&!requestTurn.grounded&&!requestTurn.overflow&&!requestTurn.changedAfterFinal&&
+         requestTurn.heardAt!==null&&now()-requestTurn.heardAt<=15000&&
+         isForgetConversationRequest(requestTurn.text)){
+        state.memory.clear();state.history.length=0;
+        report('call-memory-cleared-voice');
+        close({forgotten:true});return;
+      }
       if(message.serverContent?.turnComplete){
         wire('turn_end');requestTurn.ended=true;requestTurn.finalize();abortTurn(requestTurn);
         if(rememberCompleted(state,requestTurn)&&!historyReported){historyReported=true;report('session-history-available');}
@@ -923,21 +970,35 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
   }
   return outcome;
 }
-export async function runProvider({key,client=displayClient(),signal,call=runCall,sleep=delay,retryMs=500,reportUsage=()=>{},search=false,searchDisplay,local=capabilityClient(),reportApprovedGate=()=>{},reportApprovedWire=()=>{},reportDisplay=()=>{},timer,connectionMs}){
+export async function runProvider({key,client=displayClient(),signal,call=runCall,sleep=delay,retryMs=500,reportUsage=()=>{},search=false,searchDisplay,local=capabilityClient(),reportApprovedGate=()=>{},reportApprovedWire=()=>{},reportDisplay=()=>{},timer,connectionMs,rememberCalls=false,callMemory=rememberCalls?createRecentCallMemory():undefined}){
   // Validate locally without a network call. The provider is idle until an
   // explicit microphone/physical-button press POSTs the existing overlay action.
   validateAPIKey(key);
   let searchEnabled=search;
+  const memory=rememberCalls?callMemory:undefined;
+  const memoryReport=code=>{try{reportDisplay(code);}catch{/* Diagnostic only. */}};
+  if(memory)memoryReport('call-memory-enabled');
   while(!signal.aborted){
     let controller;
     try{
-      await client.status('idle','待機中');
-      await client.mic('idle');
+      if(memory){
+        await client.status('idle',memory.snapshot().length?'待機中（前の会話あり）':'待機中');
+        await client.mic('idle',true,true);
+      }else{
+        await client.status('idle','待機中');
+        await client.mic('idle');
+      }
       let press;
       while(!signal.aborted){
         press=await client.wait(signal);
         if(press.id==='microphone')break;
-        if(!(await client.overlay()).buttons.some(b=>b.id==='microphone'))await client.mic('idle');
+        if(memory&&press.id==='gemini-fresh-call'){
+          memory.clear();memoryReport('call-memory-cleared-ui');break;
+        }
+        const {buttons}=await client.overlay();
+        if(!buttons.some(b=>b.id==='microphone')||memory&&!buttons.some(b=>b.id==='gemini-fresh-call')){
+          if(memory)await client.mic('idle',true,true);else await client.mic('idle');
+        }
       }
       if(signal.aborted)break;
       controller=new AbortController();
@@ -945,7 +1006,7 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
       await client.mic('calling',false);
       await client.status('speaking','接続中…');
       const capabilities=await local.discover(callSignal);
-      const active=call({key,client,signal:callSignal,reportUsage,reportApprovedGate,reportApprovedWire,reportDisplay,timer,connectionMs,search:searchEnabled,searchDisplay,capabilities,local}).then(result=>result?.resumeUnavailable?result:null,error=>error);
+      const active=call({key,client,signal:callSignal,reportUsage,reportApprovedGate,reportApprovedWire,reportDisplay,timer,connectionMs,callMemory:memory,search:searchEnabled,searchDisplay,capabilities,local}).then(result=>result?.resumeUnavailable||result?.forgotten?result:null,error=>error);
       const enable=sleep(800,undefined,{signal:callSignal}).then(()=>client.mic('calling')).catch(()=>{});
       // One long-poll at a time; don't race independent waiters across calls.
       const ending=(async()=>{
@@ -958,7 +1019,9 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
       const result=await active;
       controller.abort();await ending;await enable;
       if(result&&!signal.aborted){
-        if(result.resumeUnavailable){
+        if(result.forgotten){
+          await client.patch({caption:'会話の記憶を消去しました。'});
+        }else if(result.resumeUnavailable){
           await client.patch({caption:'会話を安全に引き継げなかったため終了しました。'});
         }else if(searchEnabled&&result.setupFailed){
           searchEnabled=false;
@@ -970,5 +1033,6 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
     finally{controller?.abort();}
     if(!signal.aborted)await sleep(retryMs,undefined,{signal}).catch(()=>{});
   }
+  memory?.clear();
   await client.mic('none').catch(()=>{});
 }

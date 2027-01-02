@@ -60,6 +60,51 @@ or that it obtains with Google Search. This adapter has no access to your privat
 calendar, account, or terminal. It cannot run shell commands.
 Actual access to other personal services will need separate work.
 
+## Remember recent conversation after closing a call (optional)
+
+By default pressing × ends the call and discards its local conversation
+record. To continue the previous conversation after × and a fresh microphone
+press, explicitly opt in to recent cross-call memory on the default Bidi
+adapter:
+
+```sh
+systemctl --user set-environment FACEBOARD_GEMINI_REMEMBER_CALLS=1
+systemctl --user restart faceboard-gemini.service
+```
+
+Restart only while idle. The microphone is still off and no Google socket is
+opened while waiting. Memory contains at most six completed recent text
+turns (6000 characters total) in the adapter process RAM, each for at most
+two hours. The same non-generating user-role context seed used for network
+recovery is sent to the provider only when the next microphone call begins.
+It is reference information, not a request or authorization: pending timer
+clarifications, tool calls/results, approvals, provider handles, unfinished
+speech and audio are never carried over. Common credential shapes and
+credential/authorization-code topics are excluded; this is not a general
+secret detector. Only enable this on a device where nearby users are allowed
+to hear remembered conversation. Nothing is stored on disk or in logs;
+adapter/process restart or shutdown clears the memory.
+
+Press the usual mic to continue. Use **新規（記憶消去）** on the waiting screen
+instead to clear the retained context and start a new call. During a call,
+an explicit spoken request such as 「前の会話を忘れてください」 or
+「会話の記憶を消してください」 clears the memory and ends the current
+connection, returning to the waiting screen. This control is checked
+locally against new actual speech, not granted by model output or old
+history. It does not cancel an already-running local cooking timer.
+The next microphone call starts fresh. The captions report successful
+forgetting; only diagnostic event names, never history text, enter logs.
+
+To disable across-call memory and discard it on restart:
+
+```sh
+systemctl --user unset-environment FACEBOARD_GEMINI_REMEMBER_CALLS
+systemctl --user restart faceboard-gemini.service
+```
+
+This is recent continuity, not indefinite or restart-persistent storage.
+The experimental Interactions transport does not support this opt-in.
+
 ## Verify continuity without waiting an hour
 
 The ordinary Bidi call cap remains 60 minutes. For a controlled test only,
