@@ -48,13 +48,18 @@ try{
   const declareCapabilities=()=>({
     voice:true,captions:true,display:true,
     settings:{namespace:'gemini',fields:[
+      {key:'apiKey',label:'APIキー',type:'secret',
+        configured:!!providerSettings.apiKey},
       {key:'model',label:'モデル',type:'select',options:['gemini-live-1'],
         value:providerSettings.model??'gemini-live-1'},
       {key:'voiceName',label:'声',type:'text',value:providerSettings.voiceName??''},
       {key:'grounding',label:'グラウンディング',type:'toggle',
         value:providerSettings.grounding!==false},
-      {key:'apiKey',label:'APIキー',type:'secret',
-        configured:!!providerSettings.apiKey},
+      // Gemini固有。保存先はfaceboard preferencesのまま（既定オン）で、
+      // 表示値はfaceboard側が正に合わせ、保存もfaceboard側で受ける。
+      {key:'conversationMemory',label:'会話を引き継ぐ',type:'toggle',
+        note:'オフの場合、次の通話から引き継ぎ・記憶の追加をしません。以前の記憶は消去しません。',
+        value:true},
     ]}});
   relay=createLocalRelay({port:Number(process.env.FACEBOARD_RELAY_PORT??8787),
     token:process.env.FACEBOARD_RELAY_TOKEN??'',
