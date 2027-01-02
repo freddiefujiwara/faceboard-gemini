@@ -53,12 +53,13 @@ try{
       {key:'model',label:'モデル',type:'select',options:['gemini-live-1'],
         value:providerSettings.model??'gemini-live-1'},
       {key:'voiceName',label:'声',type:'text',value:providerSettings.voiceName??''},
-      {key:'grounding',label:'グラウンディング',type:'toggle',
+      {key:'grounding',label:'インターネットで調べて答える',type:'toggle',
+        note:'最新のニュースや天気など、調べながら答えます。',
         value:providerSettings.grounding!==false},
       // Gemini固有。保存先はfaceboard preferencesのまま（既定オン）で、
       // 表示値はfaceboard側が正に合わせ、保存もfaceboard側で受ける。
-      {key:'conversationMemory',label:'会話を引き継ぐ',type:'toggle',
-        note:'オフの場合、次の通話から引き継ぎ・記憶の追加をしません。以前の記憶は消去しません。',
+      {key:'conversationMemory',label:'前の会話を覚えている',type:'toggle',
+        note:'次に話すときも、前の続きから話せます。オフにすると覚えません（以前の記憶は消えません）。',
         value:true},
     ]}});
   relay=createLocalRelay({port:Number(process.env.FACEBOARD_RELAY_PORT??8788),
