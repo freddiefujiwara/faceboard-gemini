@@ -6,6 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {openURL,webURL,isOpenRequest,searchSuggestions,focusBrowserTab,isFocusRequest,blocksVoiceHomeFocus} from './browser.mjs';
 import {capabilityClient,declarationsFor,permitLocalRequest} from './capabilities.mjs';
 import {openEchoAudio} from './echo-audio.mjs';
+import {createPhysicalBargeDetector} from './barge-in.mjs';
 import {timerDeclaration,timerIntent,timerMatches,timerClarificationRequested,timerConfirmationIntent,mergeTimerTranscript} from './timer.mjs';
 import {approvedDevIntent} from './dev-jobs.mjs';
 
@@ -238,9 +239,14 @@ export function createRecentCallMemory({now=()=>performance.now(),retentionMs=CA
       if(!turn||typeof turn.user!=='string'||typeof turn.assistant!=='string')return;
       const user=cleanHistory(turn.user).slice(-1000),assistant=cleanHistory(turn.assistant).slice(-2000);
       if((!user&&!assistant)||credentialTopic.test(user+'\n'+assistant))return;
-      entries.push({at:now(),turn:{user,assistant}});prune();
+      const entry={at:now(),turn:{user,assistant}};
+      entries.push(entry);prune();return entry;
     },
     snapshot(){prune();return entries.map(({turn})=>({...turn}));},
+    discardAssistant(entry){
+      prune();
+      if(entries.includes(entry)){entry.turn.assistant='';if(!entry.turn.user)entries=entries.filter(x=>x!==entry);}
+    },
     clear(){entries=[];}
   };
 }
@@ -255,9 +261,9 @@ function rememberCompleted(state,turn){
   const assistant=cleanHistory(turn.historyOutput);
   if(!user&&!assistant)return false;
   const entry={user,assistant};
-  state.history.push(entry);
+  state.history.push(entry);turn.historyEntry=entry;
   // Do not persist assistant-only unsolicited content across calls.
-  if(state.memory&&(user||turn.heardAt!==null))state.memory.add(entry);
+  if(state.memory&&(user||turn.heardAt!==null))turn.memoryEntry=state.memory.add(entry);
   while(state.history.length>6||JSON.stringify(state.history).length>6000)state.history.shift();
   return state.history.length>0;
 }
@@ -282,6 +288,7 @@ export async function runCall({signal,maxMs=CALL_MAX_MS,connectionMs=CONNECTION_
       const result=await runConnection({...options,signal:callSignal,connectionMs,reportDisplay,audio:first&&audio?audio:audioFactory(),resumeHandle,seedHistory,state});
       first=false;
       if(result?.forgotten)return {forgotten:true};
+      if(result?.bargeUnavailable)return {bargeUnavailable:true};
       if(callSignal.aborted)return;
       if(result?.resumeUnavailable)return {resumeUnavailable:true};
       if(!result?.handle&&!result?.history)return;
@@ -294,12 +301,15 @@ export async function runCall({signal,maxMs=CALL_MAX_MS,connectionMs=CONNECTION_
 }
 
 async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
-  signal,setupMs=15000,idleMs=45000,connectionMs,now=Date.now,reportUsage=()=>{},search=false,searchDisplay,open=openURL,focus=focusBrowserTab,openWaitMs=300,capabilities={},local=capabilityClient(),localWaitMs=1200,timerWaitMs=15000,timerConfirmationMs=20000,approvedWaitMs=3000,reportApprovedGate=()=>{},reportApprovedWire=()=>{},reportDisplay=()=>{},timer,resumeHandle,seedHistory,state}){
+  signal,setupMs=15000,idleMs=45000,connectionMs,now=Date.now,reportUsage=()=>{},search=false,searchDisplay,open=openURL,focus=focusBrowserTab,openWaitMs=300,capabilities={},local=capabilityClient(),localWaitMs=1200,timerWaitMs=15000,timerConfirmationMs=20000,approvedWaitMs=3000,reportApprovedGate=()=>{},reportApprovedWire=()=>{},reportDisplay=()=>{},timer,bargeIn=false,resumeHandle,seedHistory,state}){
   const socket=connect(socketURL(key));
   let ready=false,closed=false,ending=false,activity=state.lastActivity??now(),transcript='',reset=true,playingUntil=0,avatarTimer,socketErrorTimer;
   let lastAudioAt=null,pausedByPlayback=false,lastLoudAt=null,localUnconfirmed=false,sentAudioAfterSeed=false;
   let awaitingFreshSpeech=!!seedHistory,awaitingFreshToolEvidence=!!seedHistory;
   let rotationRequestedAt=0,rotationDraining=false,historyReported=false,handleDiagnostic='',refreshTimer;
+  const detector=bargeIn?createPhysicalBargeDetector():null;
+  let playbackTurn=null,bargeBoundary=false,bargeBoundaryTimer,bargeTailUntil=0,bargeNewActivity=false,bargeRequiresEvidence=false,bargeStartWireAt=null;
+  const bargeDeniedIds=new Set();
   // A resumable handle may be superseded by speech, generation or a tool
   // call. Retain only a checkpoint for the latest observed completed turn.
   // Completion of local playback and the serial tool queue are also required.
@@ -334,7 +344,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
   const close=result=>{if(ending)return;ending=true;endWire();abortTurn(null,true);stop(result);};
   const onAbort=()=>{report('session-end-abort');close();};
   const drained=()=>ready&&!ending&&!closed&&!signal?.aborted&&pendingReads===0&&pendingWork===0;
-  const canResume=()=>drained()&&!inTurn&&!localUnconfirmed&&!!handle&&now()>=playingUntil;
+  const canResume=()=>drained()&&!bargeBoundary&&!inTurn&&!localUnconfirmed&&!!handle&&now()>=playingUntil;
   const canFallback=()=>drained()&&state.history.length>0;
   const chooseHistory=()=>{
     report('session-history-fallback');
@@ -487,6 +497,71 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
     return {...status,pending:Array.from(pendingTimerCalls.values()).some(record=>record.mutation)};
   };
   const settledTimer=id=>{pendingTimerCalls.delete(id);if(typeof id==='string')respondedTimerIds.add(id);};
+  const suppressBargeTools=calls=>{
+    const functionResponses=[];
+    for(const item of calls??[]){
+      if(typeof item?.id!=='string'||typeof item?.name!=='string'||bargeDeniedIds.has(item.id))continue;
+      if(item.name===timerDeclaration.name&&respondedTimerIds.has(item.id))continue;
+      bargeDeniedIds.add(item.id);connectionToolIds.add(item.id);
+      const response={error:'Interrupted turn; a new explicit user request is required'};
+      if(timer&&item.name===timerDeclaration.name){
+        try{response.timerStatus=timerStatus();}catch{}
+        functionResponses.push({id:item.id,name:item.name,response,scheduling:'WHEN_IDLE'});
+        settledTimer(item.id);
+      }else functionResponses.push({id:item.id,name:item.name,response});
+    }
+    if(functionResponses.length&&!closed&&!ending&&socket.readyState===1){
+      report('barge-in-stale-tool-blocked');send({toolResponse:{functionResponses}});
+    }
+  };
+  const discardPlaybackTurn=t=>{
+    if(!t||t.bargeDiscard)return;
+    t.bargeDiscard=true;t.interrupted=true;t.timerCancelled=true;t.finalize();t.finalizeTimer();
+    abortTurn(t,true);clearConfirmation(t,'timer-confirmation-invalidated');
+    if(t.historyEntry){
+      t.historyEntry.assistant='';
+      if(!t.historyEntry.user)state.history=state.history.filter(item=>item!==t.historyEntry);
+      state.memory?.discardAssistant?.(t.memoryEntry);
+    }else if(t.finished&&!t.overflow&&!t.changedAfterFinal&&t.text){
+      // Keep only the already completed user's side, not any unheard reply.
+      const entry={user:cleanHistory(t.text),assistant:''};
+      if(entry.user){
+        t.historyEntry=entry;state.history.push(entry);
+        while(state.history.length>6||JSON.stringify(state.history).length>6000)state.history.shift();
+        if(state.memory)t.memoryEntry=state.memory.add(entry);
+      }
+    }
+  };
+  const beginLocalBarge=(prefix,timestamp)=>{
+    if(!prefix.length||bargeBoundary)return;
+    bargeStartWireAt=performance.now();
+    const serverHadTurn=inTurn,old=playbackTurn;
+    discardPlaybackTurn(old);
+    if(serverHadTurn){discardPlaybackTurn(turn);turn=newTurn();bargeBoundary=true;bargeNewActivity=false;}
+    else if(turn===old)turn=newTurn();
+    if(pendingTimerConfirmation)pendingTimerConfirmation=null;
+    for(const record of pendingTimerCalls.values()){
+      if(record.turn!==turn){record.turn.timerCancelled=true;record.turn.finalizeTimer();}
+    }
+    audio.flush();playingUntil=0;clearTimeout(avatarTimer);playbackTurn=null;
+    detector?.stopPlayback(timestamp);bargeTailUntil=timestamp+120;
+    transcript='';groundedTranscript='';suggestions=null;searchPresented=false;reset=true;
+    client.patch({avatar:null,caption:'聞いています…'}).catch(()=>{});
+    // Do not let the interrupted response or a late transcript authorize
+    // a new local action. New provider activity must follow this actual mic.
+    awaitingFreshSpeech=false;awaitingFreshToolEvidence=true;bargeRequiresEvidence=true;
+    sentAudioAfterSeed=false;markBusy();localUnconfirmed=true;lastLoudAt=activity=timestamp;turn.heardAt=timestamp;
+    if(pausedByPlayback&&lastAudioAt!==null&&timestamp-lastAudioAt>=1000){send({realtimeInput:{audioStreamEnd:true}});lastAudioAt=null;}
+    pausedByPlayback=false;
+    send(audioMessage(prefix));lastAudioAt=timestamp;sentAudioAfterSeed=true;
+    report('barge-in-local-detected');
+    if(bargeBoundary){
+      clearTimeout(bargeBoundaryTimer);
+      bargeBoundaryTimer=setTimeout(()=>{
+        if(bargeBoundary&&!ending&&!closed){report('barge-in-boundary-timeout');close({bargeUnavailable:true});}
+      },3000);
+    }
+  };
   const onOpen=()=>{try{send(setupMessage({search,capabilities,timer:!!timer,resumeHandle}));}catch{reject();}};
   const onSocketError=()=>{
     // Most transport failures emit error immediately before close. Wait
@@ -531,7 +606,17 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
             if(pausedByPlayback&&lastAudioAt!==null&&timestamp-lastAudioAt>=1000){
               send({realtimeInput:{audioStreamEnd:true}});lastAudioAt=null;
             }
-            if(playing)return;
+            if(playing){
+              if(detector&&!audio.fullDuplex){
+                const prefix=detector.pushMic(pcm,timestamp);
+                if(prefix){beginLocalBarge(prefix,timestamp);return;}
+              }
+              return;
+            }
+            if(detector&&!audio.fullDuplex){
+              if(timestamp<bargeTailUntil)pcm=detector.tailMic(pcm,timestamp);
+              else detector.normalMic(pcm);
+            }
             pausedByPlayback=false;
             if(audible(pcm)){
               lastLoudAt=timestamp;localUnconfirmed=true;handle=null;awaitingFreshSpeech=false;
@@ -540,6 +625,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
             send(audioMessage(pcm));lastAudioAt=timestamp;sentAudioAfterSeed=true;
           }catch{reject();}
         },reject);
+    if(detector&&!audio.fullDuplex)report('barge-in-physical-enabled');
     // Start the per-connection refresh clock only after the microphone is
     // ready. Setup/seed time still counts toward the total logical deadline.
     refreshTimer=setTimeout(()=>requestRotate('interval',15000),connectionMs);
@@ -553,9 +639,46 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
       if(closed||ending||signal?.aborted)return;
       const raw=typeof event.data==='string'?event.data:await event.data.text();
       if(closed||ending||signal?.aborted)return;
-      const message=JSON.parse(raw),input=message.serverContent?.inputTranscription;
+      let message=JSON.parse(raw);
+      if(bargeBoundary){
+        if(message.toolCall?.functionCalls){suppressBargeTools(message.toolCall.functionCalls);return;}
+        if(Array.isArray(message.toolCallCancellation?.ids)){
+          for(const id of message.toolCallCancellation.ids){
+            const record=pendingApproved.get(id);if(record)abortApproved(record,true);
+            if(pendingTimerCalls.has(id))settledTimer(id);
+          }
+          return;
+        }
+        if(message.voiceActivity?.type==='ACTIVITY_START'){
+          if(receivedAt>=bargeStartWireAt)bargeNewActivity=true;else return;
+        }
+        if(message.serverContent){
+          const old=message.serverContent;
+          if(old.interrupted)report('barge-in-provider-interrupted');
+          if(old.turnComplete){bargeBoundary=false;clearTimeout(bargeBoundaryTimer);report('barge-in-old-turn-ended');}
+          // Input transcription is independent of the provider's model
+          // output. Keep explicitly observed new voice activity and its
+          // transcript, not the interrupted answer or its turnComplete.
+          const inputOnly=bargeNewActivity?{inputTranscription:old.inputTranscription,interimInputTranscription:old.interimInputTranscription}:{};
+          message={...message,serverContent:inputOnly};
+          if(!inputOnly.inputTranscription&&!inputOnly.interimInputTranscription)return;
+        }
+      }
+      if(bargeStartWireAt!==null&&receivedAt<bargeStartWireAt){
+        if(message.toolCall?.functionCalls)suppressBargeTools(message.toolCall.functionCalls);
+        if(message.serverContent||message.voiceActivity||message.toolCall)return;
+      }
+      if(message.toolCall?.functionCalls&&message.toolCall.functionCalls.some(item=>bargeDeniedIds.has(item?.id))){
+        const calls=message.toolCall.functionCalls.filter(item=>!bargeDeniedIds.has(item?.id));
+        if(!calls.length)return;
+        message={...message,toolCall:{...message.toolCall,functionCalls:calls}};
+      }
+      const input=message.serverContent?.inputTranscription;
       if(sentAudioAfterSeed&&(input?.text||message.voiceActivity?.type==='ACTIVITY_START')){
-        awaitingFreshSpeech=false;awaitingFreshToolEvidence=false;
+        awaitingFreshSpeech=false;
+        if(!bargeRequiresEvidence||message.voiceActivity?.type==='ACTIVITY_START'){
+          awaitingFreshToolEvidence=false;bargeRequiresEvidence=false;
+        }
       }
       if((awaitingFreshSpeech||awaitingFreshToolEvidence&&message.toolCall)&&!message.setupComplete){
         // Synthetic historical context and unsolicited follow-up are not
@@ -563,6 +686,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
         if(message.usageMetadata)usageReport(message);
         if(message.goAway){report('session-seed-remote-ended');close({resumeUnavailable:true});return;}
         if(Array.isArray(message.toolCall?.functionCalls)){
+          if(bargeRequiresEvidence){suppressBargeTools(message.toolCall.functionCalls);return;}
           const functionResponses=message.toolCall.functionCalls.filter(item=>typeof item?.id==='string'&&typeof item?.name==='string').map(({id,name})=>({id,name,response:{error:'Historical context is not a new user request'}}));
           if(functionResponses.length){report('session-history-tool-blocked');send({toolResponse:{functionResponses}});}
         }
@@ -679,7 +803,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
         requestTurn.text=combined.slice(-1000);
       }
       if(input?.finished===true){requestTurn.finished=true;requestTurn.finalize();}
-      if(state.memory&&(input?.finished===true||message.serverContent?.turnComplete)&&
+      if(state.memory&&!bargeRequiresEvidence&&(input?.finished===true||message.serverContent?.turnComplete)&&
          !requestTurn.interrupted&&!requestTurn.grounded&&!requestTurn.overflow&&!requestTurn.changedAfterFinal&&
          requestTurn.heardAt!==null&&now()-requestTurn.heardAt<=15000&&
          isForgetConversationRequest(requestTurn.text)){
@@ -689,7 +813,13 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
       }
       if(message.serverContent?.turnComplete){
         wire('turn_end');requestTurn.ended=true;requestTurn.finalize();abortTurn(requestTurn);
-        if(rememberCompleted(state,requestTurn)&&!historyReported){historyReported=true;report('session-history-available');}
+        if(bargeRequiresEvidence){
+          // The provider did not establish a new VAD epoch for this local
+          // interruption. Its response may be useful aloud, but its text
+          // cannot authorize local actions or become remembered history.
+          requestTurn.bargeUnverified=true;awaitingFreshToolEvidence=true;sentAudioAfterSeed=false;
+          report('barge-in-voice-evidence-missing');
+        }else if(rememberCompleted(state,requestTurn)&&!historyReported){historyReported=true;report('session-history-available');}
         turn=newTurn();inTurn=false;localUnconfirmed=false;
         if(rotation)pauseForHandoff();
       }
@@ -732,6 +862,10 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
       pendingWork++;
       queue=queue.then(async()=>{
       if(closed||ending||signal?.aborted)return;
+      if(requestTurn.bargeDiscard){
+        if(message.toolCall?.functionCalls)suppressBargeTools(message.toolCall.functionCalls);
+        return;
+      }
       if(message.setupComplete&&!ready){
         ready=true;if(!resumeHandle&&!seedHistory)activity=now();
         if(seedHistory){
@@ -752,7 +886,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
       if(message.usageMetadata)usageReport(message);
       if(message.goAway)return;
       if(!ready)return;
-      if(timer&&!message.serverContent?.turnComplete){
+      if(timer&&!bargeBoundary&&!bargeRequiresEvidence&&!requestTurn.bargeUnverified&&!message.serverContent?.turnComplete){
         const final=completedTimerText(requestTurn);
         if(final!==null){reportTimerInput(requestTurn);await recoverTimer(requestTurn,final);}
       }
@@ -771,29 +905,33 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
           transcript=next.startsWith(transcript)?next:(transcript.endsWith(next)?transcript:transcript+next);}
           transcript=transcript.slice(-2000);
           await client.patch({caption:caption(transcript)||null});
+          if(requestTurn.bargeDiscard){await client.patch({avatar:null,caption:'聞いています…'});return;}
         }
         for(const part of pendingTimerSpeech?[]:content.modelTurn?.parts??[]){
           const data=part.inlineData;
           if(data?.mimeType?.startsWith('audio/pcm')&&typeof data.data==='string'){
             const pcm=Buffer.from(data.data,'base64');
-            if(closed||signal?.aborted)return;
-            activity=now();playingUntil=Math.max(now()+80,playingUntil)+pcm.length/48;
+            if(closed||signal?.aborted||requestTurn.bargeDiscard)return;
+            const startsAt=Math.max(now()+80,playingUntil);
+            activity=now();playingUntil=startsAt+pcm.length/48;playbackTurn=requestTurn;
+            if(detector&&!audio.fullDuplex)detector.appendPlayback(pcm,startsAt);
             audio.play(pcm,reject);
             if(audible(pcm)){
               await client.patch({avatar:speakingAvatarBoard});
+              if(requestTurn.bargeDiscard){await client.patch({avatar:null,caption:'聞いています…'});return;}
               clearTimeout(avatarTimer);
               avatarTimer=setTimeout(()=>{if(!closed)client.patch({avatar:null}).catch(()=>{});},Math.max(0,playingUntil-now()));
             }
           }
         }
         if(content.turnComplete){
-          if(search&&suggestions&&groundedTranscript&&!searchPresented&&!closed&&!signal?.aborted){
+          if(search&&suggestions&&groundedTranscript&&!searchPresented&&!closed&&!requestTurn.bargeDiscard&&!signal?.aborted){
             searchPresented=true;
             // Keep the required search widget available in its own tab.
             // If the user asked for the Faceboard screen, render the actual
             // answer even when Google Search omitted the display tool call.
             try{if(searchDisplay){await searchDisplay.show(groundedTranscript,suggestions,signal);state.previousSearchShown=true;report('search-presented');}}catch{report('search-failed');}
-            if(!requestTurn.interrupted&&!requestTurn.overflow&&!closed&&!signal?.aborted&&requestsFaceboardDisplay(requestTurn.text)){
+            if(!requestTurn.bargeUnverified&&!requestTurn.interrupted&&!requestTurn.overflow&&!closed&&!signal?.aborted&&requestsFaceboardDisplay(requestTurn.text)){
               try{
                 if(!requestTurn.displayed&&client.showGrounded){await client.showGrounded(groundedTranscript);requestTurn.displayed=true;report('grounded-board-ok');}
                 if(requestTurn.displayed){await focus('home',{signal});requestTurn.focused=true;report('home-ok');}
@@ -802,15 +940,16 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
           }
           // The fixed, reversible focus commands must also work when the
           // model answers without emitting its declared function call.
-          if(!requestTurn.focused&&!requestTurn.opened&&!requestTurn.interrupted&&!requestTurn.overflow&&!closed&&!signal?.aborted){
+          if(!requestTurn.bargeUnverified&&!requestTurn.focused&&!requestTurn.opened&&!requestTurn.interrupted&&!requestTurn.overflow&&!closed&&!signal?.aborted){
             const target=['home','external'].find(t=>isFocusRequest(requestTurn.text,t));
             if(target)try{await focus(target,{signal});requestTurn.opened=true;requestTurn.focused=true;report('focus-fallback-ok');}catch{report('focus-fallback-failed');}
           }
-          if(timer){reportTimerInput(requestTurn);await recoverTimer(requestTurn,completedTimerText(requestTurn));if(pendingTimerConfirmation?.target===requestTurn.timerSequence)clearConfirmation(requestTurn,'timer-confirmation-ended');}
+          if(timer){reportTimerInput(requestTurn);if(!requestTurn.bargeUnverified)await recoverTimer(requestTurn,completedTimerText(requestTurn));if(pendingTimerConfirmation?.target===requestTurn.timerSequence)clearConfirmation(requestTurn,'timer-confirmation-ended');}
           reset=true;groundedTranscript='';suggestions=null;searchPresented=false;
         }
       }
       if(!closed&&!signal?.aborted&&message.toolCall?.functionCalls){
+        if(requestTurn.bargeDiscard){suppressBargeTools(message.toolCall.functionCalls);return;}
         const requestSignal=id=>{
           const record=records.get(id);return record?.controller?(signal?AbortSignal.any([signal,record.controller.signal]):record.controller.signal):AbortSignal.abort();
         };
@@ -845,7 +984,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
             if(typeof item?.id==='string')connectionToolIds.add(item.id);
           }
         }
-        const response=await toolResponse(calls,client.tool,{open,focus,timer:timerForTurn,signal,capabilities,search,local,reportApprovedGate,
+        const response=await toolResponse(calls,(name,args)=>{if(requestTurn.bargeDiscard)throw Error('Interrupted turn');return client.tool(name,args);},{open,focus,timer:timerForTurn,signal,capabilities,search,local,reportApprovedGate,
           permitTimer:(args,id)=>permitTimerRequest(requestTurn,args,id),
           approvedSignal:requestSignal,approvedCancelled:id=>records.get(id)?.suppressed===true,
           permitLocal:async(name,args,id)=>{
@@ -876,7 +1015,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
             state.approvedUsed=true;requestTurn.opened=true;return true;
           }
           if(!requestTurn.finished&&localWaitMs>0)await delay(localWaitMs,undefined,{signal}).catch(()=>{});
-          if(closed||signal?.aborted||requestTurn.opened||!requestTurn.finished)return false;
+          if(closed||signal?.aborted||requestTurn.bargeDiscard||requestTurn.opened||!requestTurn.finished)return false;
           const permitted=permitLocalRequest(name,args,requestTurn.text);
           if(permitted)requestTurn.opened=true;
           return permitted;
@@ -898,7 +1037,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
           return permitted;
         },permitOpen:async()=>{
           if(!requestTurn.finished&&openWaitMs>0)await delay(openWaitMs,undefined,{signal}).catch(()=>{});
-          if(closed||signal?.aborted||requestTurn.opened)return false;
+          if(closed||signal?.aborted||requestTurn.bargeDiscard||requestTurn.opened)return false;
           const permitted=isOpenRequest(requestTurn.text);
           if(permitted)requestTurn.opened=true;
           return permitted;
@@ -913,7 +1052,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
         }
         if(focusClaimed&&!requestTurn.focused){requestTurn.opened=false;report('focus-helper-failed');}
         for(const [id,record] of records)if(pendingApproved.get(id)===record)pendingApproved.delete(id);
-        if(!closed&&!ending&&!signal?.aborted&&response.toolResponse.functionResponses.length){
+        if(!closed&&!ending&&!requestTurn.bargeDiscard&&!signal?.aborted&&response.toolResponse.functionResponses.length){
           const timerResponses=response.toolResponse.functionResponses.filter(item=>item.name===timerDeclaration.name);
           // A NON_BLOCKING timer may resolve after turnComplete and a
           // resumption checkpoint. That checkpoint predates this result.
@@ -942,7 +1081,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
   let outcome;
   try{outcome=await done;}
   finally{
-    closed=true;clearTimeout(setupTimer);clearTimeout(refreshTimer);clearTimeout(rotationTimer);clearTimeout(socketErrorTimer);clearTimeout(avatarTimer);clearInterval(rotationPoll);clearInterval(idleTimer);
+    closed=true;clearTimeout(setupTimer);clearTimeout(refreshTimer);clearTimeout(rotationTimer);clearTimeout(socketErrorTimer);clearTimeout(bargeBoundaryTimer);clearTimeout(avatarTimer);detector?.clear();clearInterval(rotationPoll);clearInterval(idleTimer);
     signal?.removeEventListener('abort',onAbort);
     for(const id of connectionToolIds)state.priorToolIds.add(id);
     state.lastActivity=Math.max(activity,playingUntil);
@@ -970,7 +1109,7 @@ async function runConnection({key,client,audio,connect=url=>new WebSocket(url),
   }
   return outcome;
 }
-export async function runProvider({key,client=displayClient(),signal,call=runCall,sleep=delay,retryMs=500,reportUsage=()=>{},search=false,searchDisplay,local=capabilityClient(),reportApprovedGate=()=>{},reportApprovedWire=()=>{},reportDisplay=()=>{},timer,connectionMs,rememberCalls=false,callMemory=rememberCalls?createRecentCallMemory():undefined}){
+export async function runProvider({key,client=displayClient(),signal,call=runCall,sleep=delay,retryMs=500,reportUsage=()=>{},search=false,searchDisplay,local=capabilityClient(),reportApprovedGate=()=>{},reportApprovedWire=()=>{},reportDisplay=()=>{},timer,connectionMs,bargeIn=false,rememberCalls=false,callMemory=rememberCalls?createRecentCallMemory():undefined}){
   // Validate locally without a network call. The provider is idle until an
   // explicit microphone/physical-button press POSTs the existing overlay action.
   validateAPIKey(key);
@@ -1006,7 +1145,7 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
       await client.mic('calling',false);
       await client.status('speaking','接続中…');
       const capabilities=await local.discover(callSignal);
-      const active=call({key,client,signal:callSignal,reportUsage,reportApprovedGate,reportApprovedWire,reportDisplay,timer,connectionMs,callMemory:memory,search:searchEnabled,searchDisplay,capabilities,local}).then(result=>result?.resumeUnavailable||result?.forgotten?result:null,error=>error);
+      const active=call({key,client,signal:callSignal,reportUsage,reportApprovedGate,reportApprovedWire,reportDisplay,timer,connectionMs,bargeIn,callMemory:memory,search:searchEnabled,searchDisplay,capabilities,local}).then(result=>result?.resumeUnavailable||result?.forgotten||result?.bargeUnavailable?result:null,error=>error);
       const enable=sleep(800,undefined,{signal:callSignal}).then(()=>client.mic('calling')).catch(()=>{});
       // One long-poll at a time; don't race independent waiters across calls.
       const ending=(async()=>{
@@ -1019,7 +1158,9 @@ export async function runProvider({key,client=displayClient(),signal,call=runCal
       const result=await active;
       controller.abort();await ending;await enable;
       if(result&&!signal.aborted){
-        if(result.forgotten){
+        if(result.bargeUnavailable){
+          await client.patch({caption:'割り込みを確認できませんでした。もう一度会話を開始してください。'});
+        }else if(result.forgotten){
           await client.patch({caption:'会話の記憶を消去しました。'});
         }else if(result.resumeUnavailable){
           await client.patch({caption:'会話を安全に引き継げなかったため終了しました。'});

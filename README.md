@@ -105,6 +105,57 @@ systemctl --user restart faceboard-gemini.service
 This is recent continuity, not indefinite or restart-persistent storage.
 The experimental Interactions transport does not support this opt-in.
 
+## Guarded voice interruption (experimental, opt in)
+
+The default audio mode remains turn-based. The existing experimental WebRTC
+echo-cancel graph is not required by this mode and is not automatically
+enabled. On a device where speaker playback leaks into the microphone,
+enable the optional physical-microphone interruption test explicitly:
+
+```sh
+systemctl --user set-environment FACEBOARD_GEMINI_BARGE_IN=1
+systemctl --user restart faceboard-gemini.service
+```
+
+Only restart while idle; the default Bidi adapter still uses the same
+physical Parec input and Pacat output devices. A bounded local playback
+reference is compared against incoming microphone frames while the assistant
+speaks. Silence, correlated speaker echo, brief impacts and uncertain input
+remain muted. Sustained independent voiced variation with sufficient
+residual energy can interrupt and flush the local playback; a short
+filtered pre-roll preserves the beginning of the user's detected speech.
+The old model audio/captions and old local authorization are discarded,
+while automatic provider VAD processes new voice input. The local queue
+waits for the old server turn boundary before accepting a new reply; if the
+provider never acknowledges the boundary, the active call ends safely.
+Previously completed timer actions are not undone, and an already-running
+device timer is not stopped. Unheard interrupted assistant text is removed
+from local conversation memory; the provider itself controls its own session
+history.
+
+The detector is not a full acoustic echo canceller or speaker identity
+detector. Actual device acoustics, mic gain, room reflections, nearby voices,
+speaker loudness and noise can cause missed or false detections; the synthetic
+tests cannot establish physical accuracy. This mode is experimental and
+disabled by default. Speak clearly near the microphone. If it does not work
+reliably, disable it and restart the idle adapter to return to normal
+half-duplex:
+
+```sh
+systemctl --user unset-environment FACEBOARD_GEMINI_BARGE_IN
+systemctl --user restart faceboard-gemini.service
+```
+
+In a physical test, first let a long model response play without speaking
+and confirm no local false interruption, then interrupt with a short natural
+question and confirm the answer resumes without repeating old speech. Verify
+that a cooking instruction or ambient noise cannot start a timer, and that
+a fresh exact timer request after an interruption still works. Logs expose
+only event names (for example barge-in-physical-enabled,
+barge-in-local-detected, barge-in-provider-interrupted,
+barge-in-old-turn-ended, barge-in-boundary-timeout); the outgoing reference,
+captured audio and speech content are not written to disk or logs.
+
 ## Verify continuity without waiting an hour
 
 The ordinary Bidi call cap remains 60 minutes. For a controlled test only,

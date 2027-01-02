@@ -43,7 +43,11 @@ try{
   if(rememberSetting!==undefined&&!['0','1'].includes(rememberSetting))throw Error('Invalid Gemini call memory setting');
   const rememberCalls=rememberSetting==='1'&&!call;
   if(rememberSetting==='1'&&call)console.info('gemini-display call-memory-unsupported-transport');
-  await runProvider({key:apiKey,client,timer,rememberCalls,connectionMs:reconnectTest?30000:undefined,signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
+  const bargeSetting=process.env.FACEBOARD_GEMINI_BARGE_IN;
+  if(bargeSetting!==undefined&&!['0','1'].includes(bargeSetting))throw Error('Invalid Gemini barge-in setting');
+  const bargeIn=bargeSetting==='1'&&!call;
+  if(bargeSetting==='1'&&call)console.info('gemini-display barge-in-unsupported-transport');
+  await runProvider({key:apiKey,client,timer,rememberCalls,bargeIn,connectionMs:reconnectTest?30000:undefined,signal:controller.signal,call,search,searchDisplay,reportDisplay:code=>console.info('gemini-display '+code),reportUsage:usage=>console.info('gemini-usage '+JSON.stringify(usage)),reportApprovedGate:code=>console.info('gemini-dev-gate '+code),reportApprovedWire:code=>console.info('gemini-dev-wire '+code)});
 }catch{
   console.error('Faceboard Gemini needs a private API key file and a working local display.');
   process.exitCode=1;
