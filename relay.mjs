@@ -47,6 +47,7 @@ function createRelay({kind = 'local', historyLimit = 1000, capabilities = null, 
   // Duet (Slack, delayed) and Muse on iPhone (no inbound channel)
   // do not declare captions. Provider settings are local-only and
   // secrets are stored by the adapter, never echoed by the relay.
+  const lastCaptionAt = {}, pendingCaption = {}, captionTimer = {};
   let declared = capabilities ?? (kind === 'remote'
     ? {voice: false, captions: true, display: true, settings: null}
     : {voice: true, captions: true, display: true, settings: null});
@@ -111,9 +112,29 @@ function createRelay({kind = 'local', historyLimit = 1000, capabilities = null, 
     },
     caption({text, final = false, speaker = 'assistant', phraseId = null} = {}) {
       if (!publicCapabilities().captions || typeof text !== 'string') return false;
+      const who = ['user', 'assistant'].includes(speaker) ? speaker : 'assistant';
+      // Partials are high-frequency: coalesce to the latest text at
+      // most every 100ms per speaker so the stream never backs up.
+      // Finals go out immediately.
+      const now = Date.now();
+      if (final !== true && now - (lastCaptionAt[who] ?? 0) < 100) {
+        pendingCaption[who] = {text, phraseId};
+        if (!captionTimer[who]) {
+          captionTimer[who] = setTimeout(() => {
+            captionTimer[who] = null;
+            const pending = pendingCaption[who];
+            pendingCaption[who] = null;
+            if (pending) this.caption({text: pending.text, speaker: who,
+              phraseId: pending.phraseId});
+          }, 100 - (now - lastCaptionAt[who]));
+          captionTimer[who].unref?.();
+        }
+        return true;
+      }
+      lastCaptionAt[who] = now;
+      pendingCaption[who] = null;
       down({type: 'caption', text: text.slice(0, 500), final: final === true,
-        speaker: ['user', 'assistant'].includes(speaker) ? speaker : 'assistant',
-        phraseId});
+        speaker: who, phraseId});
       return true;
     },
     display(display) {
@@ -174,7 +195,7 @@ async function body(req) {
 }
 function sse(res) {
   res.writeHead(200, {
-    'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive',
+    'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no', 'Cache-Control': 'no-store', Connection: 'keep-alive',
   });
   return message => {
     if (!res.destroyed) res.write('data: ' + JSON.stringify(message) + '\n\n');
