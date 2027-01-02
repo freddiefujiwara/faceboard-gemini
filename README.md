@@ -641,8 +641,13 @@ Contents write, Pull requests read, Checks read, Commit statuses read,
 and Metadata read (required automatically) for the fixed API calls.
 Do not give the installation ruleset bypass. Installation tokens expire;
 the operator must supply/refresh a dedicated short-lived installation token
-out of band. The worker intentionally refuses ordinary PAT/OAuth token
-formats. It checks the installation repository list exactly matches the
+out of band. The worker accepts both the classic opaque and newer stateless-format
+GitHub App installation tokens (the latter rolled out from April 2026).
+It bounds token length and characters but treats the token as opaque,
+never decodes JWT claims or trusts an embedded App ID as authorization.
+The live installation repository-scope and protection verification are
+still mandatory. Ordinary PAT/OAuth token formats are refused.
+See [GitHub's updated installation token format guidance](https://github.blog/changelog/2026-05-15-github-app-installation-tokens-per-request-override-header/). It checks the installation repository list exactly matches the
 configured registration. Initial implementation requires classic main
 branch protection with admins enforced, stale reviews dismissed when GitHub
 reviews are required, strict

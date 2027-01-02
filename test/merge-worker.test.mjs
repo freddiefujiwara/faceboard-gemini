@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,chmod} from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
-import {fixedRest,mergeWorker,permitMergeExecute} from '../merge-worker.mjs';
+import {fixedRest,mergeWorker,permitMergeExecute,installationTokenFormat} from '../merge-worker.mjs';
 import {capabilityClient,permitLocalRequest,declarationsFor} from '../capabilities.mjs';
 import {toolResponse} from '../live.mjs';
 const repository='freddiefujiwara/faceboard-gemini',target={repository,number:29},head='a'.repeat(40),base='b'.repeat(40),mergedSha='c'.repeat(40),root='/repos/'+repository;
@@ -109,4 +109,10 @@ test('no PR-required protection, unknown review policy, force permission or unsu
    assert.equal((await w.execute(target)).ok,false);assert.equal(calls.some(x=>x.method==='PUT'),false);
   }
  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('accept both opaque and stateless installation token formats, never PAT/OAuth or malformed headers',()=>{
+ const old='ghs_'+'a'.repeat(36),modern='ghs_123456_'+'a'.repeat(40)+'.'+'b_-'.repeat(100)+'.'+'c'.repeat(160);
+ for(const v of [old,modern])assert.equal(installationTokenFormat(v),true);
+ for(const v of [null,'ghp_'+'a'.repeat(36),'github_pat_'+'a'.repeat(36),'ghu_'+'a'.repeat(36),'gho_'+'a'.repeat(36),'ghr_'+'a'.repeat(36),'ghs_short','ghs_'+'a'.repeat(4090),modern+'\r\nAuthorization: other',modern+'.x',modern.replace('123456_','invalid_'),old+'.x','ghs_'+'.'+ 'a'.repeat(40)+'.x',modern+' '])assert.equal(installationTokenFormat(v),false);
 });

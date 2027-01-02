@@ -21,6 +21,15 @@ function readPrivate(p,max){
  finally{closeSync(fd);}
 }
 const exactKeys=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
+// GitHub installation tokens are opaque credentials. Since April 2026
+// they may use the stateless JWT-format (two dots and extra separators).
+// This is a bounded syntax check only, never a claim/issuer trust check.
+export function installationTokenFormat(value){
+ if(typeof value!=='string'||value.length>4092||!/^ghs_[A-Za-z0-9._-]{36,}$/.test(value))return false;
+ const parts=value.slice(4).split('.');
+ if(parts.length===1)return true;
+ return /^ghs_[1-9][0-9]{0,19}_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
+}
 function config(home=homedir){
  const h=home(),c=path.join(h,'.config'),f=path.join(c,'faceboard'),dir=path.join(f,'merge-v1');
  for(const p of [h,c,f])privateDir(p);privateDir(dir,true);
@@ -28,7 +37,7 @@ function config(home=homedir){
  if(!exactKeys(v,['version','repositories','operatorReviewedNonBypass'])||v.version!==1||v.operatorReviewedNonBypass!==true||!Array.isArray(v.repositories)||!v.repositories.length||v.repositories.length>10||!v.repositories.every(repoValid)||new Set(v.repositories).size!==v.repositories.length)throw Error('Merge configuration unavailable');
  const token=readPrivate(path.join(dir,'installation-token'),4096).trim();
  // Explicitly refuse general gh PATs and OAuth tokens.
- if(!/^ghs_[A-Za-z0-9]{20,200}$/.test(token))throw Error('Dedicated installation token required');
+ if(!installationTokenFormat(token))throw Error('Dedicated installation token required');
  return {dir,repositories:new Set(v.repositories),token};
 }
 async function jsonBounded(response){
