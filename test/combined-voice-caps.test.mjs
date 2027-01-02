@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {setupMessage,toolResponse} from '../live.mjs';
+import {permitLocalRequest} from '../capabilities.mjs';
+const repository='freddiefujiwara/faceboard-gemini';
+const caps={githubRead:true,browserTabs:true,readPublicSite:true,mergeWorker:true};
+const github={repository,operation:'pr_view',id:'30'},merge={repository,number:30};
+const readPhrase='フェイスボード、ジェミニのPR30の状態って教えてください';
+const browserPhrase='開いているタブを教えて';
+test('combined voice setup retains both instructions and separate strict merge/read/browser gate',async()=>{
+ const text=setupMessage({capabilities:caps}).setup.systemInstruction.parts[0].text;
+ assert.match(text,/CALL list_browser_tabs/);assert.match(text,/call github_read/);
+ const search=setupMessage({capabilities:caps,search:true}).setup.systemInstruction.parts[0].text;
+ assert.match(search,/CALL list_browser_tabs/);assert.doesNotMatch(search,/call github_read/);
+ const calls=[],codes=[];
+ const local={run:async(name,args)=>{calls.push([name,args]);return name==='list_browser_tabs'?{ok:true,tabs:[]}:{ok:true};}};
+ const invoke=async(name,args,phrase)=>(await toolResponse([{id:'test',name,args}],()=>{throw Error('unexpected display');},{capabilities:caps,local,reportBrowser:c=>codes.push(c),permitLocal:(n,a)=>permitLocalRequest(n,a,phrase)})).toolResponse.functionResponses[0].response;
+ assert.ok((await invoke('github_read',github,browserPhrase)).error);
+ assert.ok((await invoke('list_browser_tabs',{},readPhrase)).error);
+ assert.ok((await invoke('merge_approved_pr',merge,readPhrase)).error);
+ assert.ok((await invoke('merge_approved_pr',merge,'フェイスボード、セットアップのPR30をマージしてください')).error);
+ assert.equal((await invoke('github_read',github,readPhrase)).result.ok,true);
+ assert.equal((await invoke('list_browser_tabs',{},browserPhrase)).result.ok,true);
+ assert.deepEqual(calls,[['github_read',github],['list_browser_tabs',{}]]);
+ assert.ok(codes.some(c=>c.includes('empty')));assert.ok(codes.some(c=>c.includes('reject')));
+});

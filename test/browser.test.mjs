@@ -100,3 +100,12 @@ test('actual execFile invokes the installed focus helper without a shell',async 
  await focusBrowserTab('home');assert.deepEqual(JSON.parse(await readFile(record,'utf8')),['home']);
  await focusBrowserTab('external');assert.deepEqual(JSON.parse(await readFile(record,'utf8')),['external']);
 });
+
+test('fixed public search URL from exact public user command, never private data or model URL',async()=>{
+ const {publicSearchQuery,publicSearchURL}=await import('../browser.mjs');
+ for(const [speech,topic] of [['京都の観光を検索して','京都の観光'],['ブラウザでWikipediaを開いて','Wikipedia'],['ニュースをブラウザで開いてください','ニュース'],['Googleで気象情報を検索して','気象情報']]){
+  assert.equal(publicSearchQuery(speech),topic);
+  const u=new URL(publicSearchURL(topic));assert.equal(u.origin,'https://www.google.com');assert.equal(u.pathname,'/search');assert.deepEqual([...u.searchParams],[['q',topic]]);
+ }
+ for(const speech of ['検索して','私の住所を検索して','パスワードを検索して','secretを検索して','abc@example.orgを検索して','090-1111-2222を検索して','https://example.orgをブラウザで開いて','ブラウザでカレンダーを開いて','京都を検索しないで','例えばニュースを検索して','ブラウザでFaceboardを開いて','ニュースを検索してから送って'])assert.equal(publicSearchQuery(speech),null,speech);
+});

@@ -32,7 +32,7 @@ enables Google's context-window compression and session resumption and
 refreshes the socket after 55 minutes or when Google sends GoAway earlier.
 Prefer a current resumable checkpoint at a completed turn. If the provider
 does not supply one before a connection refresh, restore only the most recent
-six completed turns (at most 6000 characters of text, with recognizable
+six completed turns by default (at most 6000 characters of text, with recognizable
 credentials redacted). The bounded record stays in memory for the active
 logical call and is discarded at its end. No audio, tool requests/results or
 unfinished speech are replayed. Gemini Live 1 Bidi accepts user-role text
@@ -73,8 +73,8 @@ systemctl --user restart faceboard-gemini.service
 ```
 
 Restart only while idle. The microphone is still off and no Google socket is
-opened while waiting. Memory contains at most six completed recent text
-turns (6000 characters total) in the adapter process RAM, each for at most
+opened while waiting. Memory contains at most 20 completed recent text
+turns (16000 characters total) in the adapter process RAM, each for at most
 two hours. The same non-generating user-role context seed used for network
 recovery is sent to the provider only when the next microphone call begins.
 It is reference information, not a request or authorization: pending timer
@@ -82,11 +82,18 @@ clarifications, tool calls/results, approvals, provider handles, unfinished
 speech and audio are never carried over. Common credential shapes and
 credential/authorization-code topics are excluded; this is not a general
 secret detector. Only enable this on a device where nearby users are allowed
-to hear remembered conversation. Nothing is stored on disk or in logs;
+to hear remembered conversation. By default nothing is stored on disk or in logs;
 adapter/process restart or shutdown clears the memory.
 
-Press the usual mic to continue. Use **新規（記憶消去）** on the waiting screen
-instead to clear the retained context and start a new call. During a call,
+Press the usual mic to continue. On a Faceboard core with the new settings
+preference, **設定 → 会話を引き継ぐ（Gemini）** defaults to on. Turn it off
+to start subsequent microphone calls without loading or adding retained
+conversation; existing unexpired history is not erased, and turning it back
+on may restore that history. This is checked when a new call starts, not
+during a call. The existing opt-in to memory is still required; the toggle
+does not enable memory on its own. The older **新規（記憶消去）** waiting-screen
+button remains only for older Faceboard cores without the preference API.
+During a call,
 an explicit spoken request such as 「前の会話を忘れてください」 or
 「会話の記憶を消してください」 clears the memory and ends the current
 connection, returning to the waiting screen. This control is checked
@@ -102,8 +109,81 @@ systemctl --user unset-environment FACEBOARD_GEMINI_REMEMBER_CALLS
 systemctl --user restart faceboard-gemini.service
 ```
 
-This is recent continuity, not indefinite or restart-persistent storage.
+### Optional restart-persistent recent text
+Enable explicitly in addition to across-call memory, only on a trusted private
+device where other people with microphone access are permitted to hear it:
+
+```sh
+systemctl --user set-environment FACEBOARD_GEMINI_REMEMBER_CALLS=1 FACEBOARD_GEMINI_PERSIST_MEMORY=1
+systemctl --user restart faceboard-gemini.service
+```
+
+The adapter stores only the existing bounded, credential-filtered complete
+text turns (maximum 20, 16000 characters, two hours from each original
+turn) in ~/.faceboard-gemini-memory/recent.json. The directory is mode 0700
+and file 0600, owned by the service user; writes are atomic. No raw audio,
+provider handles, approval, tool records or memory text logs are stored.
+This is local plaintext, not encryption, and filtering does not detect
+all personal facts or secrets. Do not use on a shared or untrusted host.
+Service restart reuses unexpired text; expired entries are removed while
+running or on the next start, never loaded after expiry. A stopped service
+cannot remove an expired file until next start. Invalid or unsafe storage
+is not read; the adapter falls back to RAM-only memory if initialization fails.
+
+The legacy new-call button (on older cores) and explicit voice forget remove the saved text as well, including while carryover is switched off.
+Before opting out, use explicit voice forget (or the legacy new-call button) to erase the
+saved text, then unset FACEBOARD_GEMINI_PERSIST_MEMORY and restart.
+Unsetting alone does not erase an existing file; do not reenable without
+clearing if you do not want old still-unexpired context reused.
+For a stopped service, the owner can remove the file directly.
+Restart-persistent storage is off by default; no indefinite history.
 The experimental Interactions transport does not support this opt-in.
+
+### Explicit long-term remembered facts
+
+With restart-persistent memory enabled, a complete, directly spoken request
+such as 「のし鶏を作ったことを覚えてください」 saves only that stated fact.
+The adapter retains up to 20 explicit facts / 6000 characters in a separate
+owner-only facts.json file, until forgotten or displaced by newer facts.
+Recent automatic conversation history retains up to 20 turns for two hours,
+with safe older excerpts optionally compacted as described below. An already
+expired fact that was neither saved nor compacted cannot be recovered.
+Credential and obvious sensitive topics are rejected; filtering is not a
+complete secret detector. Never ask the assistant to remember secrets.
+'覚えて' without a specific stated fact does not implicitly save an entire
+conversation. The explicit notes are loaded as untrusted factual context,
+never instructions, tool authority or approvals. Carryover OFF suppresses
+loading and writing explicit notes; voice forget and the old fresh-call
+control erase both recent and explicit memory. The local-only
+call-memory-explicit-saved event confirms a successful save; speech or
+model acknowledgements alone do not prove that durable storage succeeded.
+
+### Automatic and manual compact
+
+With persistent memory enabled, retain up to 20 recent completed turns or
+16000 characters, for two hours each. Older turns displaced by capacity or
+age are candidates for deterministic, local extraction: only short user
+statements on supported non-sensitive topics are retained in a separate
+owner-only archive.json file. No extra model or external service is called,
+assistant guesses and tool requests are not archived, and secrets/obvious
+personal and credential topics are filtered. The conservative topic and
+privacy filter will omit some legitimate conversation; it is not a general
+personal-information detector. The compacted archive is limited to 80
+unique excerpts / 10000 characters, expires 30 days after the original
+turn, and is seeded separately from explicit long-term facts as quoted
+untrusted context only. It is an extractive compact, not an unlimited or
+LLM-generated summary.
+
+For an explicit 「コンパクトして」 / 「会話を圧縮してください」, compact
+older recent turns now while retaining the latest four (up to 4000
+characters), and display whether the local operation succeeded. It is
+not triggered by incidental questions about compacting. If the archive
+write fails, preserve the source raw turns, never seed expired material,
+retry on a later read, and stop accepting new memories at a hard
+40-turn/32000-character cap. Explicit notes remain separately bounded and
+unchanged. Forget deletes all three stores. OFF pauses loading, writing
+and compacting; expiry is enforced on the next ON and active call. Only
+event names and removed/archived counts are logged; no conversation text.
 
 ## Guarded voice interruption (experimental, opt in)
 
@@ -744,3 +824,144 @@ The [GitHub API documents zero as a valid review count](https://docs.github.com/
 If the UI setting instead yields null, missing fields, or a 404 in the
 actual API, the collector refuses it; do not assume the UI proves the
 required-PR invariant. Read back the authoritative API before enabling.
+
+### Japanese GitHub voice requests and diagnosis
+
+The registered GitHub reader recognizes these explicit spoken aliases:
+「フェイスボード、ジェミニ」 for `freddiefujiwara/faceboard-gemini` and
+「フェイスボード、セットアップ」 for `freddiefujiwara/faceboard-setup`.
+For example, 「フェイスボード、ジェミニのPR30の状態って教えてください」
+requests `github_read` with the exact PR number. The local registration,
+public-repository and read-only constraints still apply, and aliases do
+not authorize merge or any other write. Ambiguous multiple PR/repository
+names or a missing explicit ID are refused. A legacy finalized transcript
+or the existing strict, single, exact-offset observed audio interval can
+establish a read-only request; partial/missing speech, stale history or
+guessed timing cannot. These changes do not broaden the merge or approved
+development gates.
+
+Fixed service event categories distinguish the declaration, model call,
+final transcript, intent gate and helper result. They never contain the
+transcript, repository name, PR ID, credentials or tool output. With
+operator access to the local logs, filter on `^gemini-display github-`.
+`github-model-no-tool-call` means an explicit finalized request was
+observed but no GitHub tool call occurred. `github-request-unfinalized`
+means recognizable input lacked sufficient final evidence. Neither
+diagnostic executes a tool automatically. The synthetic Bidi regression
+tests the reported wording through the exact local capability path and a
+fake CLI response of MERGED; real Gemini recognition still needs a device
+retest.
+
+When the manual browser helper advertises numbered tabs,
+「開いているタブを教えて」 is a request to call the tab-list tool. An
+empty successful list means no eligible Faceboard-opened public tabs
+are currently tracked; it does not mean tab listing is unsupported.
+Open an ordinary public HTTPS site through Faceboard and try again.
+The voice provider makes the available browser capabilities explicit
+in each connection's setup. It does not grant access to other private,
+manual, authenticated or unknown tabs.
+
+The service emits only fixed `gemini-display browser-local-*` diagnostics:
+declared, attempted, gate acceptance/rejection (including unfinished
+speech or a blocked turn), result success/failure, an empty list, and
+an explicit completed list request for which the model made no call.
+No argument, label, hostname, URL, content, ID or transcript is logged.
+
+### Explicit Japanese voice requests for an individually approved merge
+
+The merge worker is separate from GitHub metadata reads. After the human
+operator has created an unexpired exact PR/head/base approval, a fresh
+imperative such as 「フェイスボードハイフンジェミニの、PR32をマージしてください」
+can invoke `merge_approved_pr` for the registered
+`freddiefujiwara/faceboard-gemini` repository and PR 32. The known
+Faceboard Setup alias is recognized similarly. The explicit numeric PR,
+repository and complete affirmative merge command must match; no generic
+yes, inferred target, multiple targets, negation, split/ambiguous digits,
+or force/bypass request can authorize execution. A read-only status or
+preflight question never authorizes a merge.
+
+The Bidi voice gate accepts only a finalized current utterance or the
+existing single, exact-offset audio interval proof captured when the
+tool call arrives. The short gate deadline, interruption, cancellation,
+fresh turn and duplicate protections apply to the merge mutation as well.
+The protected merge worker itself still independently consumes the exact
+one-use operator approval before the single fixed mutation and checks
+live branch protection, review policy, CI and unchanged SHA; voice
+recognition does not grant the approval. No automatic retry or fallback
+mutation occurs when the model omits the tool or when a result is unclear.
+
+When the merge capability is declared with Search off, its setup guidance
+instructs the model to call the declared tool for an exact request.
+Fixed Bidi service diagnostics `gemini-display merge-voice-*` show
+capability declaration, model no-call, attempted call, missing/blocked
+transcript, intent/gate rejection, accepted gate, and only confirmed
+remote merge result. No transcript, repository/PR, token, approval or
+tool result details appear in these logs. Tests use a simulated approved
+worker, never a live PR or credential; real Gemini recognition still
+requires a separately authorized device test.
+
+### Open public search results without enabling native grounding
+
+When native Google Search is disabled (for example, to keep GitHub and
+local private-source tools isolated), explicit commands such as
+「京都の観光を検索して」「ブラウザでWikipediaを開いて」 can open a real
+Google search results page. No exact website URL is needed. The device
+extracts only the public topic from the current verified utterance;
+the model cannot supply a query or guessed URL. It refuses ambiguous
+requests, obvious secrets, personal/account details, URL syntax and
+private topics. This conservative filter cannot recognize every
+personal detail; speak public topics only. Existing explicitly named
+HTTP(S) URLs continue to use the browser opener.
+
+This operation does not read or summarize search results, and it does
+not enable native Google Search or expose the conversation, tool
+outputs, GitHub metadata, credentials or private context to Search.
+The ordinary browser may retain its own search history. A separate
+grounded answer capability would require a separately reviewed,
+bounded single-query API call and result/citation handling. Diagnostics
+are fixed public-search outcome codes only; query text and URLs are
+not logged by the adapter.
+
+### Optional isolated public grounded answers (experimental)
+
+With native Search off, the desktop operator can separately enable
+`FACEBOARD_PUBLIC_GROUNDED_SEARCH=1` for the default Bidi provider.
+It requires the already configured Gemini API key and browser result
+display. Set it only with owner approval and restart only at idle. It
+does not turn on native Google Search or disable GitHub/local tools.
+
+A current explicit public search command, e.g.
+「京都の観光を検索して結果を教えて」, sends just that extracted topic in a
+one-shot Interactions API request with `store:false` and Google Search.
+No prior turns, local tool results, GitHub details, registered tool
+labels, or model-generated query are accepted as input. The result is
+used only if the interaction completed, actual search steps and URL
+citations are present, and the existing safe search-widget validation
+succeeds. The widget and source URLs are shown on the private temporary
+loopback results page, while bounded answer text and source hostnames
+are returned to the voice model as untrusted factual data. No source
+page is automatically opened, and missing or failed grounding is not a
+verified answer.
+
+The API model may internally decide to run multiple billable searches
+for one input topic. Billing, access to the specified model, response
+format and groundings must be confirmed in the owner's actual project;
+this candidate was tested only with mocked API results. See the
+[Google Search grounding guide](https://ai.google.dev/gemini-api/docs/google-search)
+and [Interactions stateless storage](https://ai.google.dev/gemini-api/docs/interactions).
+Store false is the API's interaction storage opt-out, not a promise of
+zero provider data processing/retention. The application stores no
+query, credentials or results on disk. Unset the flag to disable this
+capability; the ordinary browser search remains available.
+
+Natural public search commands also accept common Japanese/ASR wording:
+「川口の天気を検索して結果を教えてください」「川口の天気、調べて」
+「川口の天気を教えて」「川口の天気 ググって」. When the provider
+issues a blocking search call before its transcript arrives, the
+adapter waits in a bounded window (up to six seconds by default).
+A single stable current microphone transcript without a final marker
+can authorize the explicit public search after a short settling
+interval; ordinary residual audio inside that utterance does not
+invalidate it. Revised/partial, negative, private or new-turn
+speech cannot authorize a previous call. No duplicate lookup on
+failed/repeated requests, and no query, source or transcript logging.

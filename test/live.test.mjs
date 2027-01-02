@@ -29,7 +29,7 @@ test('official wire data, restricted display tools and compact captions',async()
   const setup=setupMessage().setup;
   assert.equal(setup.model,'models/gemini-live-1');
   assert.deepEqual(setup.generationConfig.responseModalities,['AUDIO']);
-  assert.equal(setup.tools[0].functionDeclarations.length,8);
+  assert.equal(setup.tools[0].functionDeclarations.length,9);
   assert.ok(setup.tools[0].functionDeclarations.every(x=>x.parametersJsonSchema.type==='object'));
   assert.deepEqual(setup.inputAudioTranscription,{languageCodes:['ja']});
   const grounded=setupMessage({search:true}).setup.tools;
@@ -674,4 +674,95 @@ test('live speech can interrupt the assistant only with verified echo-cancelled 
   assert.ok(diagnostics.includes(fullDuplex?'audio-full-duplex':'audio-half-duplex'));assert.equal(diagnostics.includes('audio-interrupted'),fullDuplex);
   f.controller.abort();await running;
  }
+});
+
+test('browser voice entry point declares and invokes list on exact finalized Japanese; empty list and refusal diagnosed',async t=>{
+ const f=fixture(),calls=[],diagnostics=[];t.after(()=>f.controller.abort());
+ const running=f.start({capabilities:{browserTabs:true,readPublic:true,readPublicSite:true},local:{run:async(name,args)=>{calls.push([name,args]);return {ok:true,tabs:[]};}},localWaitMs:5,reportDisplay:code=>diagnostics.push(code)});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ assert.match(f.socket.sent[0].setup.systemInstruction.parts[0].text,/開いているタブを教えて/);
+ assert.match(f.socket.sent[0].setup.systemInstruction.parts[0].text,/no registered public tabs/);
+ assert.ok(diagnostics.includes('browser-local-list-declared'));
+ assert.doesNotMatch(setupMessage().setup.systemInstruction.parts[0].text,/CALL list_browser_tabs/);
+ const list=id=>f.socket.message({toolCall:{functionCalls:[{id,name:'list_browser_tabs',args:{}}]}});
+ f.socket.message({serverContent:{inputTranscription:{text:'開いているタブを教えて',finished:false}}});list('interim-secret-fixture');await until(()=>f.socket.sent.length===2);assert.equal(calls.length,0);
+ assert.ok(diagnostics.includes('browser-local-list-transcript-revised'));
+ f.socket.message({serverContent:{inputTranscription:{text:'開いているタブを教えて',finished:true}}});list('final-secret-fixture');await until(()=>f.socket.sent.length===3);
+ assert.deepEqual(calls,[['list_browser_tabs',{}]]);
+ assert.deepEqual(f.socket.sent.at(-1).toolResponse.functionResponses[0].response.result,{ok:true,tabs:[]});
+ assert.ok(diagnostics.includes('browser-local-list-result-empty'));
+ f.socket.message({serverContent:{turnComplete:true}});await tick();
+ f.socket.message({serverContent:{inputTranscription:{text:'開いているタブを教えて',finished:true}}});f.socket.message({serverContent:{turnComplete:true}});
+ await until(()=>diagnostics.includes('browser-local-list-request-no-call'));
+ assert.doesNotMatch(JSON.stringify(diagnostics),/secret-fixture|開いているタブ/);
+ f.controller.abort();await running;
+});
+
+test('native Search off: public browser search uses only current explicit microphone topic, no model URL or query',async t=>{
+ const f=fixture(),opened=[],logs=[];t.after(()=>f.controller.abort());
+ const running=f.start({search:false,localWaitMs:5,openWaitMs:5,open:async url=>{opened.push(url);return {ok:true,opened:true};},reportDisplay:code=>logs.push(code)});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ assert.ok(f.socket.sent[0].setup.tools[0].functionDeclarations.some(d=>d.name==='open_public_search'));
+ assert.ok(!setupMessage({search:true}).setup.tools.at(-1).functionDeclarations.some(d=>d.name==='open_public_search'));
+ const say=text=>{f.audio.input(loud);f.socket.message({serverContent:{inputTranscription:{text,finished:true}}});};
+ const call=(id,args={})=>f.socket.message({toolCall:{functionCalls:[{id,name:'open_public_search',args}]}});
+ call('no-speech');await until(()=>f.socket.sent.some(x=>x.toolResponse?.functionResponses[0]?.id==='no-speech'));assert.equal(opened.length,0);
+ say('ブラウザでWikipediaを開いて');call('forged',{query:'PRIVATE'});await until(()=>f.socket.sent.some(x=>x.toolResponse?.functionResponses[0]?.id==='forged'));assert.equal(opened.length,0);
+ call('verified');await until(()=>opened.length===1);
+ assert.equal(new URL(opened[0]).searchParams.get('q'),'Wikipedia');
+ await until(()=>f.socket.sent.some(x=>x.toolResponse?.functionResponses[0]?.id==='verified'));
+ assert.deepEqual(f.socket.sent.find(x=>x.toolResponse?.functionResponses[0]?.id==='verified').toolResponse.functionResponses[0].response.result,{ok:true,opened:true,searchResults:true});
+ f.socket.message({serverContent:{turnComplete:true}});await tick();
+ say('京都の観光を検索して');f.socket.message({serverContent:{turnComplete:true}});
+ await until(()=>opened.length===2);assert.equal(new URL(opened[1]).searchParams.get('q'),'京都の観光');
+ assert.ok(logs.includes('public-search-no-call-recovery'));assert.doesNotMatch(JSON.stringify(logs),/Wikipedia|京都|PRIVATE/);
+ f.controller.abort();await running;
+});
+
+test('isolated grounding opt-in with native Search off: current voice query and result only',async t=>{
+ const f=fixture(),lookups=[],logs=[];t.after(()=>f.controller.abort());
+ const groundedLookup=async topic=>{lookups.push(topic);return {ok:true,grounded:true,text:'fixture answer',sources:['example.org']};};
+ const running=f.start({groundedLookup,search:false,localWaitMs:5,reportDisplay:code=>logs.push(code)});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ assert.ok(f.socket.sent[0].setup.tools.at(-1).functionDeclarations.some(d=>d.name==='ground_public_search'));
+ assert.ok(!setupMessage({search:true,groundedLookup:true}).setup.tools.at(-1).functionDeclarations.some(d=>d.name==='ground_public_search'));
+ assert.ok(!setupMessage().setup.tools.at(-1).functionDeclarations.some(d=>d.name==='ground_public_search'));
+ const call=(id,args={})=>f.socket.message({toolCall:{functionCalls:[{id,name:'ground_public_search',args}]}});
+ call('no-speech');await until(()=>f.socket.sent.some(x=>x.toolResponse?.functionResponses[0]?.id==='no-speech'));assert.deepEqual(lookups,[]);
+ f.audio.input(loud);f.socket.message({serverContent:{inputTranscription:{text:'京都の観光を検索して結果を教えて',finished:true}}});
+ call('actual');await until(()=>lookups.length===1);assert.equal(lookups[0],'京都の観光');
+ await until(()=>f.socket.sent.some(x=>x.toolResponse?.functionResponses[0]?.id==='actual'));
+ assert.deepEqual(f.socket.sent.find(x=>x.toolResponse?.functionResponses[0]?.id==='actual').toolResponse.functionResponses[0].response.result,{ok:true,grounded:true,text:'fixture answer',sources:['example.org']});
+ assert.ok(logs.includes('public-grounding-result-ok'));assert.doesNotMatch(JSON.stringify(logs),/京都|fixture answer/);
+ f.controller.abort();await running;
+});
+
+test('grounded search waits for late stable single current ASR without finished, including additional current audio',async t=>{
+ const f=fixture(),lookups=[],logs=[];t.after(()=>f.controller.abort());
+ const running=f.start({search:false,groundedLookup:async topic=>{lookups.push(topic);return {ok:true,grounded:true,text:'fixture',sources:['example.org']};},publicSearchWaitMs:300,publicSearchSettleMs:20,reportDisplay:code=>logs.push(code)});
+ f.socket.open();f.socket.message({setupComplete:{}});await until(()=>f.audio.input);
+ const call=id=>f.socket.message({toolCall:{functionCalls:[{id,name:'ground_public_search',args:{}}]}});
+ const result=id=>f.socket.sent.find(x=>x.toolResponse?.functionResponses[0]?.id===id);
+ // Tool call precedes transcript, and raw audio continues inside one utterance.
+ f.audio.input(loud);call('late');await delay(40);assert.deepEqual(lookups,[]);
+ f.socket.message({serverContent:{inputTranscription:{text:'川口の天気を検索して結果を教えてください。'}}});
+ f.audio.input(loud);f.audio.input(loud);
+ await until(()=>result('late'));assert.deepEqual(lookups,['川口の天気']);
+ assert.equal(result('late').toolResponse.functionResponses[0].response.result.grounded,true);
+ assert.ok(logs.includes('public-search-gate-stable-current'));
+ call('duplicate');await until(()=>result('duplicate'));assert.equal(lookups.length,1);
+ f.socket.message({serverContent:{turnComplete:true}});await tick();
+ // Fresh turn starts with partial/negative speech: no query is sent.
+ f.audio.input(loud);call('negated');
+ f.socket.message({serverContent:{inputTranscription:{text:'川口の天気を検索して結果を教えてください。',finished:false}}});
+ f.socket.message({serverContent:{inputTranscription:{text:'川口の天気を検索しないでください。',finished:true}}});
+ await until(()=>result('negated'));assert.equal(lookups.length,1);
+ f.socket.message({serverContent:{turnComplete:true}});await tick();
+ // Old call cannot borrow a new activity/utterance.
+ f.audio.input(loud);call('old');await delay(10);
+ f.socket.message({voiceActivity:{type:'ACTIVITY_START'}});f.audio.input(loud);
+ f.socket.message({serverContent:{inputTranscription:{text:'京都の天気を検索して結果を教えてください。'}}});
+ await until(()=>result('old'));assert.equal(lookups.length,1);
+ assert.doesNotMatch(JSON.stringify(logs),/川口|京都|fixture/);
+ f.controller.abort();await running;
 });
