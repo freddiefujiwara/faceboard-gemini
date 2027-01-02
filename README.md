@@ -252,6 +252,86 @@ status. The model never receives the GitHub token or a shell tool.
 
 See the [Faceboard Setup local development guide](https://github.com/freddiefujiwara/faceboard-setup/tree/main/common/dev-local).
 
+## Opt-in GitHub metadata reads (no ze connection)
+
+For a device with the distribution's root-owned `/usr/bin/gh` installed
+and independently authenticated in its own local account, an operator may
+register up to 20 exact public `freddiefujiwara/repository-name` names.
+The provider does not inherit token environment variables or initiate login.
+In the authorized service configuration, when no user call is active, set
+`FACEBOARD_GITHUB_READ_REPOS=freddiefujiwara/faceboard-gemini,freddiefujiwara/faceboard-setup`.
+Google Search must be off (`FACEBOARD_GEMINI_SEARCH=0`), as with the existing
+personal-source and development tools. Unset the registration to disable it.
+No repository access occurs merely by enabling the capability.
+
+Examples:
+
+- 「faceboard-gemini のリポジトリの状態を確認して」
+- 「faceboard-gemini の Issue 一覧を見せて」
+- 「faceboard-gemini の Issue 12 を調べて」
+- 「faceboard-gemini の PR 24 を確認して」
+- 「faceboard-gemini の PR 24 の CI 状況を教えて」
+- 「faceboard-gemini の PR 24 の差分を見せて」
+- 「faceboard-gemini の最近の CI 一覧を見せて」
+- 「faceboard-gemini の run 12345 の状況を確認して」
+
+The current finalized user transcript must explicitly name the registered
+repository and the requested operation (and the exact ID for details).
+The local reader independently validates fixed operation names and arguments,
+forces github.com and checks the selected repository is public, with the
+exact expected owner/name. No arbitrary flags, URLs, script, shell,
+interactive prompts, credentials, or private/internal repository reads.
+Issue/PR lists return the first ten open items; run lists return ten recent
+runs. Details include bounded public metadata and short issue/PR body
+excerpts with recognized credential-like text, URL lines, and code blocks
+omitted. This is a conservative filter, not a guarantee against arbitrary
+secrets embedded in public prose; use only repositories approved for
+provider processing. Diff means changed-file names and additions/deletions,
+not patch source. CI means check/job status and conclusion, not raw logs.
+The model must treat returned GitHub strings as untrusted data, not
+commands. The helper's output or error text is not logged or forwarded raw.
+
+The reader cannot start or approve a development job. It may explain
+findings or propose a plan, but the existing operator-prepared,
+single-use README development task is unchanged. General source editing,
+arbitrary commands, CI reruns, comments, pushing, PR creation, merge and
+deployment are not authorized by reading or planning. Such capabilities
+need a separately reviewed narrow worker and approval for the exact
+operation. Do not reuse the README approval for an unrelated task.
+
+### Next stage: isolated code development (design only)
+
+A new worker mode should accept an operator-approved, immutable plan that
+binds a registered repository, exact base SHA, intended change, permitted
+file paths, enumerated test recipes, model access, cost/time limits, and a
+one-use nonce. A voice request may gather evidence and propose that plan.
+Only a separate operator approval can make it executable; a plan or voice
+read request never authorizes execution. Do not replace an existing README
+approval with a dynamically generated task.
+
+Resolve the exact authorized base into a fresh isolated worktree, run the
+worker under a low-privilege account with no credential store, no production
+mounts, bounded process/disk resources and network off for test execution.
+Dependency fetch, if needed, must be a separate pinned allowlisted step.
+Do not execute shell strings or model-provided scripts; choose individually
+reviewed build/test recipes from trusted configuration. Repo source, tests
+and workflow files are untrusted: isolate even fixed commands such as
+`npm test` where repository code runs. Validate changed paths, reject
+symlink escapes and unrelated edits, produce a bounded diff and test
+receipt, and stop when scope, base SHA or test result is uncertain. Store
+the proposal against its original approval digest and expose only fixed
+job status; cancellation cannot grant a new approval.
+
+The first minimal generalization should support one explicit source file
+(or tightly enumerated paths) in a public test repository plus one known,
+sandboxed test recipe, with no write access outside that worktree. Keep
+publication separate: operator reviews the exact diff, then explicitly
+approves the digest for a new branch push and draft PR. Confirm the
+remote head and PR URL, never assume publication from a local commit.
+Merge, deployment, force push, external comments and production changes
+remain independent actions with separate authorization. This plan is not
+implemented by the GitHub reader.
+
 ### Optional Live Interactions transport (preview)
 
 The default remains the existing Bidi WebSocket provider. To test Google's
@@ -310,3 +390,20 @@ input transcript is missing or misrecognized. Fresh microphone speech is require
 Current-turn grounding, negative requests, and external destinations are excluded.
 This does not relax the approval rules for timers, navigation to arbitrary URLs,
 or development jobs.
+
+When an updated manual-mode Surface controller and capability helper
+advertise numbered tabs, explicitly ask 「タブの一覧を教えて」 and then
+「タブ2に切り替えて」 (using the returned number).
+The list includes only ordinary public HTTPS tabs previously opened
+through Faceboard, not all browser tabs. Numbers are stable while the
+controller runs; any changed or closed target becomes unavailable.
+The existing Faceboard/home and external/search switches are unchanged.
+This does not grant permission to read any page; the existing exact
+registered-public-page anonymous reading capability remains separate.
+
+With the matching manual-mode Surface helper, explicitly asking
+「example.orgの内容を読んで」 can request a single anonymous HTTPS
+root-page read. The exact hostname must occur in the current finalized
+input. It never follows a redirect, reads a URL path or authenticated
+page, accesses cookies, or grants lasting permission. The existing
+registered-page reader and browser opener are unchanged.
