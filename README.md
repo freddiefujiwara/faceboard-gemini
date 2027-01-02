@@ -407,3 +407,71 @@ root-page read. The exact hostname must occur in the current finalized
 input. It never follows a redirect, reads a URL path or authenticated
 page, accesses cookies, or grants lasting permission. The existing
 registered-page reader and browser opener are unchanged.
+
+## Optional persistent background development job tracking
+
+The existing independently running fixture/README development worker
+continues accepted work outside the voice call. Ending the call does not
+mean canceling an already accepted worker job. This adapter does not
+introduce an execution engine or grant general development/shell access.
+The operator's existing exact, one-use approval is still required for
+every actual development action; it cannot be substituted by a history or
+status request. A fixture completion is not a real code change or PR.
+
+An operator may opt into a local metadata index by setting
+`FACEBOARD_JOB_HISTORY=1` in the Gemini service environment (Google Search
+must be off). It is disabled by default. After a verified start receipt,
+the index registers its exact UUID, worker mode, last observed status,
+registration time and observation time. It stores no task text, approval,
+repository contents, output, credentials, PR URL or conversation.
+The private per-job metadata files under
+`~/.local/state/faceboard/job-history-v1` are atomically replaced and
+validated as user-owned regular mode-0600 files in a mode-0700 directory.
+Normal service restarts preserve the index. It is not a general database
+or an execution queue. It fails closed on invalid records or inaccessible
+storage. An ID is registered only after a verified accepted submit
+response; ordinary status queries never register new IDs.
+
+Example:
+
+1. The operator prepares and approves the exact README task as before.
+2. Say 「開発開始」 during a voice call, wait for its actual accepted job
+   ID, then end the call with ×. The independent worker may keep running.
+3. Open a later call and say 「直近の開発ジョブの進捗を教えて」 or
+   「前回のバックグラウンドタスクの結果を確認して」. The provider
+   resolves the fixed latest label to the registered UUID and asks the
+   matching worker mode for its live status. If the worker is unavailable,
+   or the latest record is ambiguous, no live result is claimed. Exact
+   UUID status/cancel commands from the existing protocol are unchanged.
+4. Say 「開発ジョブの履歴を見せて」 for up to ten recently registered
+   jobs with the last observed status and timestamp; the history is
+   explicitly cached, not a live list. It also works when the worker is
+   unavailable. A validated live status response updates its existing
+   indexed record. The worker remains the authority for current results,
+   separately reviewed artifacts, cancellation and publication.
+
+If metadata persistence fails after a valid receipt, the job may still
+run. Existing start returns its actual job ID and
+`trackingSaved:false`, rather than retrying or claiming the job failed.
+Keep that ID and check with the existing exact-ID status command.
+If the call ends before the provider obtains a verified acceptance
+receipt, the worker might still have accepted the request; this index
+cannot automatically recover an unknown UUID. Never resubmit just because
+its receipt was lost. The operator must inspect the existing worker state.
+A future reviewed worker protocol should expose a scoped, durable receipt
+lookup by pre-approved task ID for this edge case, with no new execution
+authority.
+
+The next stage for general background tasks is a separate worker accepting
+a bounded immutable plan, dedicated task ID, exact allowed operations,
+scope, time/cost and explicit prior operator approval; it would write its
+own durable accepted/running/completed/failed receipts and expose exact
+read-only status independent of the voice service. Source editing and
+tests require isolated worktrees and fixed reviewed recipes. External
+writes/PR creation, merge, deployment, arbitrary commands, credentials and
+production changes remain separate approvals. This metadata index does
+not implement those capabilities.
+
+Tests use synthetic worker responses, exercise ending a call and querying
+the accepted job through a new client and the same persisted index, and
+never contact a real worker or third-party service.

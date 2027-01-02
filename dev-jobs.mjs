@@ -98,7 +98,7 @@ export function devJobClient({run=execute,ready=available,select=selectedMode}={
    else throw Error('Invalid job');
    const r=await invoke(request,signal);
    const statuses=mode==='local-readme'?['queued','running','awaiting_review','published','failed','cancelled','timed_out','interrupted']:['queued','running','succeeded','failed','cancelled','timed_out','interrupted'];
-   if(!idValid(r.jobId)||!statuses.includes(r.status))throw Error('Invalid job response');
+   if(!idValid(r.jobId)||!statuses.includes(r.status)||(Object.hasOwn(request,'jobId')&&r.jobId!==request.jobId))throw Error('Invalid job response');
    // Only structured result. Never forward raw logs, command output or errors.
    const result={ok:true,jobId:r.jobId,status:r.status};
    result.summary=mode==='local-readme'?(r.status==='awaiting_review'?'README change verified; operator review required. No GitHub write.':r.status==='published'?'Operator-approved GitHub pull request verified; merge is separate.':'Local README job: '+r.status):r.status==='succeeded'?'Approved fixture work completed and verified; no GitHub request.':'Fixture job: '+r.status;
