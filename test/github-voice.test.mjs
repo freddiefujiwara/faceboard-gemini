@@ -6,8 +6,8 @@ import {setupMessage,runCall} from '../live.mjs';
 const repository='freddiefujiwara/faceboard-gemini',args={repository,operation:'pr_view',id:'30'};
 const phrase='フェイスボード、ジェミニのPR30の状態って教えてください';
 test('known Japanese repo alias, exact PR number and read-only scope',()=>{
- for(const text of [phrase,'フェイスボードジェミニのピーアール３０の状態を教えて','フェースボード・ジェミニ PR 30 を確認して'])assert.equal(permitGithubRead(args,text),true,text);
- for(const text of ['フェイスボードセットアップのPR30を教えて','フェイスボードジェミニのPR31と30分の状況を教えて','フェイスボードジェミニのPR30とPR31を確認して','フェイスボードジェミニとフェイスボードセットアップのPR30を確認して','フェイスボードジェミニのPR30をマージして結果を教えて','フェイスボードジェミニのPR30は読まないで','フェイスボードジェミニのPR300を確認して'])assert.equal(permitGithubRead(args,text),false,text);
+ for(const text of [phrase,'페이스포드 Gemini のプルリクエスト 30番の状態を教えてください。','フェイスボードゼミニの PR 30の状態を教えてください。','フェイスボードジェミニのピーアール３０の状態を教えて','フェースボード・ジェミニ PR 30 を確認して'])assert.equal(permitGithubRead(args,text),true,text);
+ for(const text of ['フェイスボードセットアップのPR30を教えて','フェイスボードジェミニのPR31と30分の状況を教えて','フェイスボードジェミニのPR30とPR31を確認して','フェイスボードジェミニとフェイスボードセットアップのPR30を確認して','フェイスボードジェミニのPR30をマージして結果を教えて','フェイスボードゼミニのPR30をマージして結果を教えて','フェイスボードジェミニのPR30は読まないで','フェイスボードジェミニのPR300を確認して'])assert.equal(permitGithubRead(args,text),false,text);
  const caps={githubRead:true};
  assert.match(setupMessage({capabilities:caps}).setup.systemInstruction.parts[0].text,/call github_read/);
  assert.doesNotMatch(setupMessage({capabilities:caps,search:true}).setup.systemInstruction.parts[0].text,/call github_read/);
@@ -41,5 +41,5 @@ test('Bidi voice entry point: exact Japanese request reaches fake GH CLI and rep
  next();socket.message({serverContent:{inputTranscription:{text:phrase}}});assert.ok((await call('missing')).error);assert.equal(calls.length,4);
  next();input(phrase,true);next();await until(()=>codes.includes('github-model-no-tool-call'));assert.equal(calls.length,4);
  controller.abort();await running;
- assert.ok(codes.includes('github-tool-attempt'));assert.ok(codes.includes('github-transcript-missing'));assert.ok(codes.includes('github-intent-rejected'));assert.ok(codes.includes('github-gate-accepted'));assert.ok(codes.includes('github-helper-ok'));assert.ok(!JSON.stringify(codes).includes(phrase));
+ assert.ok(codes.includes('github-tool-attempt'));assert.ok(codes.includes('github-transcript-no-fresh-audio'));assert.ok(codes.includes('github-intent-rejected'));assert.ok(codes.includes('github-gate-accepted'));assert.ok(codes.includes('github-helper-ok'));assert.ok(!JSON.stringify(codes).includes(phrase));
 });

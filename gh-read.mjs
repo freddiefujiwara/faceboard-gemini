@@ -37,7 +37,7 @@ function mention(text,token,excludeSlash=false){
 // Exact known Japanese voice aliases only. They do not expand the local
 // registration allowlist, and never authorize the independent merge tool.
 const spokenAliases={
- 'freddiefujiwara/faceboard-gemini':/(?:フェイス|フェース)ボード[、,・\s-]*(?:ジェミニ|gemini)(?![a-z0-9_-])/iu,
+ 'freddiefujiwara/faceboard-gemini':/(?:(?:フェイス|フェース)[ボポ]ード|페이스[보포]드)[、,・\s-]*(?:ジェミニ|ゼミニ|제미니|gemini)(?![a-z0-9_-])/iu,
  'freddiefujiwara/faceboard-setup':/(?:フェイス|フェース)ボード[、,・\s-]*(?:セットアップ|setup)(?![a-z0-9_-])/iu
 };
 function spokenRepository(text,repository){

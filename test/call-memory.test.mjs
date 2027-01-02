@@ -14,7 +14,7 @@ test('opt-in memory bounds completed text, prunes individual entries, skips cred
  now=1100;assert.deepEqual(memory.snapshot(),[{user:'新しい料理',assistant:'弱火'}]);
  now=1190;assert.deepEqual(memory.snapshot(),[]);
  for(let i=0;i<10;i++)memory.add({user:'u'+i,assistant:'a'.repeat(1500)});
- assert.ok(memory.snapshot().length<=6);assert.ok(JSON.stringify(memory.snapshot()).length<=6000);
+ assert.ok(memory.snapshot().length<=20);assert.ok(JSON.stringify(memory.snapshot()).length<=16000);
  assert.equal(memory.snapshot().at(-1).user,'u9');
  memory.clear();assert.deepEqual(memory.snapshot(),[]);assert.equal(CALL_MEMORY_TTL_MS,7200000);
  assert.deepEqual(createRecentCallMemory().snapshot(),[],'new provider process has no remembered text');

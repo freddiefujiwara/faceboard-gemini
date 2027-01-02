@@ -4,7 +4,7 @@ import WebSocket from 'ws';
 import {model,setupMessage,toolResponse,media,audible,caption,validateAPIKey} from './live.mjs';
 import {speakingAvatarBoard} from 'faceboard-ui';
 import {openURL,isOpenRequest,focusBrowserTab,isFocusRequest} from './browser.mjs';
-import {capabilityClient,permitLocalRequest} from './capabilities.mjs';
+import {capabilityClient,permitLocalRequest,authorizedHostSelection} from './capabilities.mjs';
 import {approvedDevIntent} from './dev-jobs.mjs';
 import {createInteractionsGate} from './interactions-gate.mjs';
 
@@ -170,7 +170,8 @@ export async function runInteractionsCall({key,client,audio=media(),connect=conn
            permitLocal:async(name,args)=>{
              if(name==='submit_approved_dev_job')return approvedEnabled&&await gate.permit(record,args);
              const text=await gate.text(record);
-             return text!==null&&!requestSignal.aborted&&permitLocalRequest(name,args,text)&&gate.claim(record);
+             const permitted=text!==null&&!requestSignal.aborted&&permitLocalRequest(name,args,text)&&gate.claim(record);
+             return permitted&&name==='select_browser_tab_by_host'?authorizedHostSelection(args,text):permitted;
            },permitFocus:async(target)=>{
              const text=await gate.text(record);
              return text!==null&&!requestSignal.aborted&&isFocusRequest(text,target)&&gate.claim(record);

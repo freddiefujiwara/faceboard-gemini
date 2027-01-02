@@ -148,7 +148,7 @@ export function mergeWorker({enabled=()=>process.env.FACEBOARD_GITHUB_MERGE==='1
 // import the more flexible GitHub read-only alias/intent rules.
 export const mergeExecuteTool='merge_approved_pr';
 const mergeSpokenAlias={
- 'freddiefujiwara/faceboard-gemini':'(?:フェイス|フェース)ボード[\\s、,]*(?:ハイフン|[-・])?[\\s、,]*ジェミニ',
+ 'freddiefujiwara/faceboard-gemini':'(?:(?:フェイス|フェース)[ボポ]ード|페이스[보포]드)[\\s、,]*(?:ハイフン|[-・])?[\\s、,]*(?:ジェミニ|ゼミニ|제미니|gemini)',
  'freddiefujiwara/faceboard-setup':'(?:フェイス|フェース)ボード[\\s、,]*(?:ハイフン|[-・])?[\\s、,]*セットアップ'
 };
 export function permitMergeExecute(args,text){
@@ -157,7 +157,7 @@ export function permitMergeExecute(args,text){
  const quote=s=>s.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&');
  const repo=quote(args.repository),alias=quote(args.repository.split('/')[1]),known=mergeSpokenAlias[args.repository.toLowerCase()];
  const gap='[\\s、,]*';
- return new RegExp('^(?:承認済みの'+gap+')?(?:'+repo+'|'+alias+(known?'|'+known:'')+')'+gap+'(?:の'+gap+')?(?:PR|ピーアール|ピアール)'+gap+'#?'+gap+args.number+gap+'(?:を'+gap+')?マージ'+gap+'(?:して(?:'+gap+'(?:ください|下さい))?|お願いします)$','iu').test(t);
+ return new RegExp('^(?:承認済みの'+gap+')?(?:'+repo+'|'+alias+(known?'|'+known:'')+')'+gap+'(?:の'+gap+')?(?:PR|ピーアール|ピアール|プルリク(?:エスト)?)'+gap+'#?'+gap+args.number+gap+'(?:番(?:号)?'+gap+')?(?:を'+gap+')?マージ'+gap+'(?:して(?:'+gap+'(?:ください|下さい|もらえますか|くれますか))?|(?:を'+gap+')?お願いします)$','iu').test(t);
 }
 // Detection only. Never construct an executable action from a transcript.
 export function mergeExplicitCommandDetected(text){

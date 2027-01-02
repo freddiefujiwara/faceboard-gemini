@@ -37,7 +37,7 @@ test('clear and discarded assistant update durable context; expired entries remo
 test('corrupt, oversized and non-owner-only files are never loaded; symlinks are never followed',t=>{
  const {root,dir,file}=fixture(t),target=path.join(root,'target');
  let store=createCallMemoryStore(dir);
- for(const content of ['{bad',JSON.stringify({version:1,entries:[{at:'bad',turn:{user:'x',assistant:'y'}}]}),'x'.repeat(40001)]){
+ for(const content of ['{bad',JSON.stringify({version:1,entries:[{at:'bad',turn:{user:'x',assistant:'y'}}]}),'x'.repeat(200001)]){
   fs.writeFileSync(file,content,{mode:0o600});assert.deepEqual(store.load(),[]);assert.ok(!fs.existsSync(file));
  }
  fs.writeFileSync(target,'do not read or change',{mode:0o600});

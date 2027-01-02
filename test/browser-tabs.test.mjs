@@ -4,7 +4,7 @@ import {capabilityClient,declarationsFor,permitLocalRequest} from '../capabiliti
 import {toolResponse} from '../live.mjs';
 const caps={browserTabs:true};
 test('tab tools require fresh explicit numbered voice request; no inferred numbers or negations',()=>{
- assert.deepEqual(declarationsFor(caps).map(x=>x.name),['list_browser_tabs','select_browser_tab']);
+ assert.deepEqual(declarationsFor(caps).map(x=>x.name),['select_browser_tab_by_host','list_browser_tabs','select_browser_tab']);
  assert.equal(declarationsFor({}).length,0);
  for(const utterance of ['タブの一覧を教えて','開いているタブを教えて','今開いてるタブは何？'])assert.equal(permitLocalRequest('list_browser_tabs',{},utterance),true);
  for(const text of ['タブの一覧を表示しないで','こんにちは','タブの一覧は不要'])assert.equal(permitLocalRequest('list_browser_tabs',{},text),false);

@@ -21,6 +21,7 @@
     "barge-in.mjs",
     "call-memory-store.mjs",
     "browser.mjs",
+    "public-grounding.mjs",
     "capabilities.mjs",
     "gh-read.mjs",
     "merge-preflight.mjs",
